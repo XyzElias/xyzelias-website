@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { allowed, snap } from '../src/world.js';
 const F = mkdtempSync(tmpdir() + '/li-') + '/l.json',
-  P = +process.env.TEST_PORT || 8743,
+  P = +process.env.TEST_PORT || 8749,
   U = `http://127.0.0.1:${P}/api`,
   O = 'http://ok.test',
   start = async (more = {}) => {
@@ -151,6 +151,19 @@ try {
   let nets = 0;
   for (let i = 0; i < 20; i++) if ((await post(spots[8 + i], 'net' + i, `2001:db9:7:${i}::1`)) === 201) nets++;
   ok('changing addresses inside one network stops at 6', nets === 6);
+  // Taking a light away
+  const T = '2.2.2.2',
+    mine = () => get().then(d => d.total + ' ' + d.list.length),
+    was = await mine(),
+    at = spots[60];
+  ok('leave one', (await post(at, 'away', T)) === 201);
+  const kept = JSON.stringify(await get());
+  ok('nobody else can take it away', (await post(null, 'guess', '2.3.2.2')) === 200 && JSON.stringify(await get()) === kept);
+  ok('foreign origin cannot either', (await post(null, 'away', T, { origin: 'http://evil.test' })) === 403);
+  ok('take it away, no star stays behind', (await post(null, 'away', T)) === 200 && (await mine()) === was);
+  ok('put it back', (await post(at, 'away', T)) === 201);
+  await wait(10);
+  ok('twice is fine', (await post(null, 'away', T)) === 200 && (await post(null, 'away', T)) === 200 && (await mine()) === was);
   c.kill();
   await wait(200);
   c = await start({ GAP: 0, PUSH: 3 });

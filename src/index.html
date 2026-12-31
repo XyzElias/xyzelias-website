@@ -7,6 +7,9 @@
     <meta name="description" content="A block world you scroll through. I build for the web, in Minecraft and with AI." />
     <meta name="theme-color" content="#3a2a3f" />
     <meta name="lights" content="/api" />
+    <link rel="canonical" href="%ORIGIN%/" />
+    <meta property="og:site_name" content="XyzElias" />
+    <meta property="og:url" content="%ORIGIN%/" />
     <meta property="og:title" content="XyzElias" />
     <meta property="og:description" content="A block world you scroll through." />
     <meta property="og:type" content="website" />
@@ -95,6 +98,7 @@
     <p id="dist"><b>350</b> blocks to go</p>
     <div id="tools">
       <button id="lamp" class="key" type="button"><i class="cube" aria-hidden="true"></i><span>Leave a light</span></button>
+      <button id="unlamp" class="key" type="button" aria-label="Take your light away" hidden><i aria-hidden="true"></i></button>
       <div id="audio">
         <button id="sound" class="key" type="button" aria-pressed="false" aria-label="Music">
           <i class="eq" aria-hidden="true"><u></u><u></u><u></u><u></u></i></button
@@ -104,7 +108,7 @@
     <p id="tip" aria-hidden="true"></p>
     <p id="say" aria-hidden="true"></p>
     <div id="faces" aria-hidden="true"></div>
-    <img id="peek" alt="" aria-hidden="true" width="230" height="230" />
+    <div id="peeks" aria-hidden="true"><img id="peek" alt="" width="230" height="230" /></div>
     <p id="note" role="status"></p>
     <nav id="bar" aria-label="Stations">
       <div id="track" aria-hidden="true"><i id="trail"></i><i id="roll"></i></div>

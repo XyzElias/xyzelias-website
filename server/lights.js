@@ -1,4 +1,4 @@
-// Lights left by visitors. Every browser has at most one, a new click moves it. Only the newest stand in the world, the rest are counted as stars.
+// Lights left by visitors. Every browser has at most one, a new click moves it and `at: null` takes it away. Only the newest stand in the world, the rest are counted as stars.
 // Stored: position, time and the hash of a random key from the browser, never an address. Counters live in memory only, with a new secret every day.
 import http from 'http';
 import { createHmac, createHash, randomBytes } from 'crypto';
@@ -76,6 +76,7 @@ const push = t => {
 let key = randomBytes(32),
   day = 0,
   who = new Map(),
+  taken = new Set(), // taken away today: putting that one back is a move, not a new light
   recent = [],
   born = [];
 const hash16 = v => createHmac('sha256', key).update(v).digest('base64url').slice(0, 16);
@@ -86,6 +87,7 @@ const visitor = q => {
     day = d;
     key = randomBytes(32);
     who = new Map();
+    taken = new Set();
   }
   let ip = String(q.headers['x-real-ip'] || q.socket.remoteAddress || '');
   if (ip.startsWith('::ffff:')) ip = ip.slice(7);
@@ -157,9 +159,7 @@ const server = http
       const at = a?.at,
         k = a?.key;
       if (
-        !Array.isArray(at) ||
-        at.length !== 3 ||
-        !at.every(Number.isInteger) ||
+        (at !== null && (!Array.isArray(at) || at.length !== 3 || !at.every(Number.isInteger))) ||
         typeof k !== 'string' ||
         !/^[\w-]{20,40}$/.test(k)
       )
@@ -174,7 +174,29 @@ const server = http
       born = born.filter(x => x > t - 36e5);
       w.min = w.min.filter(x => x > t - 6e4);
       if (t - w.t < GAP || w.min.length >= MINUTE || recent.length >= GLOBAL) return end(429);
-      if (old ? w.m >= MOVES : w.n >= NEW || g.n >= WIDE || born.length >= (db.list.length >= MAX ? PUSH : FRESH))
+      const full = db.list.length >= MAX,
+        again = !old && taken.has(h),
+        done = () => {
+          w.min.push(t);
+          w.t = t;
+          who.set(v, w);
+          recent.push(t);
+        };
+      if (at === null) {
+        // Taking a light away always works, it only frees space
+        if (old) {
+          if (!save({ v: 2, total: Math.max(0, db.total - 1), list: db.list.filter(x => x !== old) })) return end(503);
+          taken.add(h);
+          tell({ del: [h.slice(0, 8)] });
+        }
+        done();
+        return end(200, '{"at":null}');
+      }
+      if (
+        old || again
+          ? w.m >= MOVES || (again && full && born.length >= PUSH)
+          : w.n >= NEW || g.n >= WIDE || born.length >= (full ? PUSH : FRESH)
+      )
         return end(429);
       if (!allowed(...at)) return end(422);
       if (db.list.some(l => l !== old && near(l, at))) return end(409);
@@ -182,17 +204,17 @@ const server = http
         next = [...db.list.filter(x => x !== old), l],
         gone = next.length > MAX ? [next.shift()] : [];
       if (!save({ v: 2, total: db.total + (old ? 0 : 1), list: next })) return end(503);
-      if (old) w.m++;
-      else {
+      taken.delete(h);
+      if (old || again) {
+        w.m++;
+        if (gone.length) born.push(t);
+      } else {
         w.n++;
         g.n++;
         born.push(t);
         who.set(net, g);
       }
-      w.min.push(t);
-      w.t = t;
-      who.set(v, w);
-      recent.push(t);
+      done();
       tell({ del: gone.map(l => l[4].slice(0, 8)), add: pub(l) });
       end(201, JSON.stringify({ at: pub(l) }));
     });

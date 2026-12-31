@@ -15,7 +15,7 @@ No game engine and no 3D models: every block, tree, house and shadow is generate
 
 - **Touch the ground.** Blocks lift under the pointer, a click sends a ripple through the world.
 - **Turn the cube.** It is a real one, scrambled on every visit. Solving it is worth it.
-- **Leave a light.** Every visitor gets exactly one, and everybody sees it live. Old lights become stars in the night sky.
+- **Leave a light.** Every visitor gets exactly one, everybody sees it live, and you can take it away again. Old lights become stars in the night sky.
 - **Say hi to the character.** Hover to talk, click for a face. Clicking a lot is allowed.
 - **Open the console.** There is something in there.
 

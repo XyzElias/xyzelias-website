@@ -750,6 +750,9 @@ async function boot() {
     note = $('#note'),
     tip = $('#tip'),
     lampB = $('#lamp'),
+    offB = $('#unlamp'),
+    NONE = [], // the wish to have no light at all
+    leaving = [],
     GOLD = [1, 0.8, 0.42],
     TEAL = [0.3, 0.95, 0.86],
     GAP = 1150;
@@ -800,14 +803,29 @@ async function boot() {
                 : `${Math.floor(m / 1440)} days ago`;
     },
     who = l => (l.at[4] === ME ? 'Your light' : `A visitor, ${age(l.at[3])}`);
+  function bin(q) {
+    scene.remove(q.g);
+    q.g.material.dispose();
+  }
   function layout() {
     const l = [],
       T = now();
     popping = false;
     for (const q of [...lamps.values()].slice(-50)) {
+      draw(q, still.matches ? 1 : clamp((T - q.born) / 0.45));
+    }
+    for (const q of leaving.splice(0)) {
+      const k = still.matches ? 1 : clamp((T - q.out) / 0.35);
+      if (k < 1) {
+        leaving.push(q);
+        popping = true;
+        draw(q, 1 - k);
+        q.g.scale.setScalar(2.6 * (1 - k));
+      } else bin(q);
+    }
+    function draw(q, k) {
       const [x, y, z] = q.p,
         c = q.at[4] === ME ? TEAL : GOLD,
-        k = still.matches ? 1 : clamp((T - q.born) / 0.45),
         s = k < 1 ? ((popping = true), k * (1 + Math.sin(k * Math.PI) * 0.5)) : 1,
         [ax, az, lf] = q.b,
         o = { f: q.at[0] ? 3 : 1, ax, az, l: lf, s: q.at[0] };
@@ -821,12 +839,12 @@ async function boot() {
     lampM.userData.reach = 99;
     lampM.frustumCulled = false;
   }
-  const drop = k => {
+  const drop = (k, soft) => {
       const q = lamps.get(k);
       if (!q) return;
-      scene.remove(q.g);
-      q.g.material.dispose();
       lamps.delete(k);
+      if (soft) leaving.push({ ...q, out: now() });
+      else bin(q);
     },
     hang = (at, fresh) => {
       const o = lamps.get(at[4]);
@@ -852,6 +870,8 @@ async function boot() {
     $('span', lampB).textContent = lamps.has(ME) ? 'Move your light' : 'Leave a light';
     lampB.setAttribute('aria-label', $('span', lampB).textContent);
     lampB.classList.toggle('lit', lamps.has(ME));
+    if (!lamps.has(ME) && document.activeElement === offB) lampB.focus();
+    offB.hidden = !lamps.has(ME);
   };
   const ripple = (x, y, z, s) => {
     if (still.matches) return;
@@ -883,7 +903,10 @@ async function boot() {
     es.addEventListener('change', e => {
       const d = JSON.parse(e.data);
       total = d.total;
-      for (const k of d.del || []) if (!(k === ME && want)) drop(k);
+      for (const k of d.del || []) {
+        if (k === ME) saved = null;
+        if (!(k === ME && want)) drop(k, true);
+      }
       if (d.add) {
         const mine = d.add[4] === ME;
         if (mine) saved = d.add;
@@ -909,7 +932,8 @@ async function boot() {
   }
   try {
     const m = JSON.parse(store.get('xyz-light2'));
-    if (Array.isArray(m) && allowed(m[0], m[1], m[2])) {
+    if (store.get('xyz-open') === '2') want = NONE;
+    else if (Array.isArray(m) && allowed(m[0], m[1], m[2])) {
       hang([m[0], m[1], m[2], m[3], ME]);
       if (store.get('xyz-open') === '1') want = m.slice(0, 3);
     }
@@ -919,6 +943,7 @@ async function boot() {
   connect();
   const open = v => store.set('xyz-open', v ? '1' : '0'),
     keep = l => store.set('xyz-light2', JSON.stringify(l.slice(0, 4))),
+    forget = () => store.set('xyz-light2', 'null'),
     back = t => {
       want = null;
       open(0);
@@ -944,15 +969,16 @@ async function boot() {
       const q = await fetch(api + '/lights', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ at, key }),
+        body: JSON.stringify({ at: at === NONE ? null : at, key }),
       });
       if (q.ok) {
         saved = (await q.json()).at;
-        keep(saved);
-        root.dataset.saved = saved.slice(0, 3).join();
+        if (saved) keep(saved);
+        root.dataset.saved = saved ? saved.slice(0, 3).join() : '';
         if (want === at) {
           want = null;
           open(0);
+          if (!saved) forget();
         }
       } else if (want === at) {
         if (q.status === 429)
@@ -986,6 +1012,18 @@ async function boot() {
       say(online ? 'Your light is on. Everyone who visits can see it' : 'Your light is on, but only on this device for now');
     send();
   }
+  offB.addEventListener('click', () => {
+    const q = lamps.get(ME);
+    if (!q) return;
+    want = NONE;
+    forget();
+    store.set('xyz-open', '2');
+    drop(ME, true);
+    layout();
+    tally();
+    say(`Your light is gone. ${fine.matches ? 'Click' : 'Tap'} the ground if you want a new one`);
+    send();
+  });
   lampB.addEventListener('click', () =>
     say(
       lamps.has(ME)
