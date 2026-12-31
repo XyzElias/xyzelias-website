@@ -692,9 +692,9 @@ h1 {
   scale: 0.93 1.08;
   transform-origin: 50% 100%;
   transition:
-    translate 0.46s cubic-bezier(0.6, 0, 0.85, 0.35) 0.12s,
-    rotate 0.5s ease-in 0.08s,
-    scale 0.24s var(--out),
+    translate 0.5s cubic-bezier(0.5, 0, 0.8, 0.4),
+    rotate 0.5s ease-in,
+    scale 0s 0.6s,
     visibility 0s 0.6s;
   visibility: hidden;
 }
@@ -719,8 +719,7 @@ h1 {
   animation: face 2.9s both;
 }
 @keyframes face {
-  0%,
-  100% {
+  0% {
     transform: translateY(112%) rotate(6deg) scale(0.93, 1.08);
   }
   14% {
@@ -730,11 +729,12 @@ h1 {
     transform: translateY(0) rotate(0deg) scale(1.03, 0.97);
   }
   30%,
-  78% {
+  82% {
     transform: translateY(0) rotate(0deg) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.4);
   }
-  85% {
-    transform: translateY(0) rotate(0deg) scale(0.95, 1.07);
+  100% {
+    transform: translateY(112%) rotate(6deg) scale(1, 1);
   }
 }
 .live #load {
