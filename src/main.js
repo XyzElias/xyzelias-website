@@ -15,6 +15,7 @@ import {
   cellAt,
   FIRE,
   SPOTS,
+  STEP,
   HOUSES,
   TREES,
   ISLE_TREES,
@@ -165,12 +166,12 @@ async function boot() {
     laptop: {
       flat: true,
       seat: 1,
-      body: 0.03,
+      body: 0.11,
       h: 1.85,
       x: -80 + OFF,
-      y: GY + 0.7,
+      y: GY + STEP,
       z: 111.6,
-      at: [8.4, 1.3],
+      at: [8.4, 2 - STEP],
       rest: 0.12,
       edge: [-80.5, -74.3, 107.9, 112.9],
       base: [
@@ -409,7 +410,7 @@ async function boot() {
         v = T.getY(i);
       const lo = foot(f, u) * f.h,
         // for the shadow: legs start at different depths but share one body
-        k = H / (H - (f.body === undefined ? lo : mix(lo, f.body * f.h, ss(0.02, 0.34, v)))),
+        k = H / (H - (f.body === undefined ? lo : mix(lo, f.body * f.h, f.seat ? ss(0.03, 0.16, v) : ss(0.02, 0.34, v)))),
         // the camera stands to the left of the character, so columns move along its line of sight
         cx = 0.5 - OFF;
       P.setXYZ(i, cx + ((u - 0.5) * w - cx) * k, H + (v * f.h - H) * k, D * (1 - k));
@@ -517,7 +518,7 @@ async function boot() {
           'varying vec2 vU,vP;varying float vH;uniform float uF;void main(){vU=uv;vH=position.y;vec4 w=modelMatrix*vec4(position,1.);float H=max(cameraPosition.y-uF,.02),k=H/max(H*.25,cameraPosition.y-w.y);w.xyz=cameraPosition+(w.xyz-cameraPosition)*k;vP=w.xz;gl_Position=projectionMatrix*viewMatrix*w;}',
         fragmentShader: `varying vec2 vU,vP;varying float vH;uniform sampler2D m;uniform float a,uA,uH,uR,uNight;uniform vec4 uE;void main(){float h=vH/uH;if(h>uR+.05)discard;${CLIP}float s=0.;
 #ifdef SEAT
-s=(1.-smoothstep(.6,1.,length((vU-vec2(.46,.1))/vec2(.2,.1))))*smoothstep(.042,.062,vU.y);
+s=.35*(1.-smoothstep(.4,1.,length((vU-vec2(.46,.1))/vec2(.2,.1))))*smoothstep(.042,.062,vU.y);
 #define DEEP .92
 #else
 for(int i=0;i<16;i++){float k=float(i)+.5,q=sqrt(k/16.),g=k*2.39996;s+=texture2D(m,vU+vec2(cos(g)*.018/uA,sin(g)*.015+.011)*q,1.).a;}s=smoothstep(0.,.75,s/16.)*(1.-smoothstep(uR,uR+.05,h));

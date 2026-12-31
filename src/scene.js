@@ -15,6 +15,7 @@ import {
   HOUSES,
   MILL,
   SLAB,
+  STEP,
   BED,
   FIRE,
   bind,
@@ -225,7 +226,7 @@ export function props() {
     box(mx, my + 3, mz + 2.5, 1.2, 3, 0.2, PAL.gold, { ...o, e: 1 }),
   );
   l.mill = [mx, my + 12.2, mz + 2.3];
-  l.push(box(SLAB[0], GY + 0.7, SLAB[1], SLAB[2], 0.7, SLAB[3], PAL.white));
+  l.push(box(SLAB[0], GY + STEP, SLAB[1], SLAB[2], STEP, SLAB[3], PAL.white));
   return l;
 }
 export const sails = () => {

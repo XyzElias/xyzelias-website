@@ -119,6 +119,7 @@ export const ISLE_TREES = n =>
         ]
       : [[-1, 0, n % 3, 0.8 + (n % 2) * 0.3]];
 export const SLAB = [-77.4, 110.4, 6.2, 5],
+  STEP = 0.3, // its height
   BED = [2.9, -8.3, 4, 4],
   FIRE = [-0.1, -2, -10];
 // Areas with calm ground: [surface, x, z, half width, half depth]
