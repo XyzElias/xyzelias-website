@@ -119,7 +119,7 @@ export const ISLE_TREES = n =>
         ]
       : [[-1, 0, n % 3, 0.8 + (n % 2) * 0.3]];
 export const SLAB = [-77.4, 110.4, 6.2, 5],
-  BED = [2.9, -7.8, 4, 3],
+  BED = [2.9, -8.3, 4, 4],
   FIRE = [-0.1, -2, -10];
 // Areas with calm ground: [surface, x, z, half width, half depth]
 const REST = [
@@ -127,7 +127,7 @@ const REST = [
   [0, SLAB[0], SLAB[1], 3.1, 2.5],
   [0, ...MILL, 2.6, 2.6],
   [1, 2.6, 112.4, 0.9, 0.5],
-  [2, BED[0], BED[1], 2, 1.5],
+  [2, BED[0], BED[1], 2, 2],
   [2, FIRE[0], FIRE[2], 1.1, 1.1],
 ];
 // Spots for seasonal things, lights never stand here: [surface, x, z, 1 = landscape only, 2 = portrait only]
@@ -142,7 +142,6 @@ export const SPOTS = [
   [0, -13, 107],
   [1, -1, 107],
   [2, 1, -14],
-  [1, 7, 105, 1],
   [2, 7, -14, 1],
   [1, 5, 105, 2],
   [2, 5, -14, 2],

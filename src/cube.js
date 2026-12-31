@@ -15,7 +15,15 @@ const G = 1.58,
   },
   AX = ['x', 'y', 'z'],
   V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-export function makeCube(group, put, onSolved) {
+// 26 pieces, 26 blocks: GG and an exclamation mark
+const WORD = ['.###..###.#', '#....#.....', '#.##.#.##..', '#..#.#..#.#', '.###..###..'].flatMap((l, y) =>
+  [...l].flatMap((c, x) => (c === '#' ? [x < 10 ? [x - 5, 2 - y] : y ? [5, -2] : [5, 0.75, 2.5]] : [])),
+);
+const smooth = t => {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+};
+export function makeCube(group, put, { gold, onSolved, onShow }) {
   const all = [];
   for (let x = -1; x < 2; x++)
     for (let y = -1; y < 2; y++)
@@ -35,12 +43,15 @@ export function makeCube(group, put, onSolved) {
           l.push(box(p[0], p[1] + d[1] / 2, p[2], ...d, c, { e: 0.45 }));
           st.push([V(...p).normalize(), a + s]);
         });
-        put(l, m);
+        const mesh = put(l, m);
         group.add(m);
         const n = all.length;
         all.push({
           m,
+          ink: mesh.geometry.attributes.iC,
+          lit: mesh.geometry.attributes.iM,
           pos: V(x, y, z),
+          home: V(x, y, z),
           q: new THREE.Quaternion(),
           st,
           d: V((hash(n, 3) - 0.5) * 26, (hash(n, 5) - 0.3) * 16, (hash(n, 7) - 0.5) * 12),
@@ -74,6 +85,74 @@ export function makeCube(group, put, onSolved) {
       }
     return true;
   };
+  const GOLD = [1, 0.72, 0.26],
+    frame = t => {
+      for (const c of all) {
+        for (let i = 0; i < 3; i++) c.ink.array[i] = INK[i] + (GOLD[i] - INK[i]) * t;
+        c.lit.array[2] = 0.62 * t;
+        c.ink.needsUpdate = c.lit.needsUpdate = true;
+      }
+    };
+  if (gold) frame(1);
+  let show = -1,
+    since = 0,
+    turns = 0,
+    done = false,
+    from = null;
+  const face = V(0, 0, 1),
+    qa = new THREE.Quaternion(),
+    qb = new THREE.Quaternion(),
+    v2 = V();
+  // 0 to 1.1 it spins up, then the pieces fly out into the word, hold, and return at 6.2
+  function perform(dt, api) {
+    const t0 = show;
+    show += dt;
+    const at = t => t0 < t && show >= t,
+      T = show,
+      out = T - 1.1,
+      [sx, sy, cell] = api.stage;
+    if (at(1.1)) onShow('burst');
+    if (at(2.4)) onShow('spell');
+    q1.setFromAxisAngle(axis(1), Math.min(T, 1.1) ** 3 * 7);
+    qa.copy(from).premultiply(q1);
+    group.quaternion.copy(qa).slerp(qb.identity(), smooth(out / 0.7));
+    if (T > 6.2) group.quaternion.identity().slerp(from, smooth((T - 6.2) / 1.6));
+    if (!gold && out > 0) frame(smooth(out / 1.4));
+    const pulse = 1 - 0.16 * smooth(T / 1) + 0.16 * smooth(out / 0.3);
+    all.forEach((c, n) => {
+      const go = smooth((out - c.k * 0.5) / 1.1),
+        home = smooth((T - 6.2 - c.k * 0.5) / 1.2),
+        e = go * (1 - home),
+        [x, y, tall = 0] = WORD[n],
+        arc = Math.sin(Math.PI * (home > 0 ? home : go)),
+        wave = Math.sin(T * 3 - x * 0.55) * 0.16;
+      c.m.position.copy(c.pos).multiplyScalar(G * pulse);
+      v2.set(sx + x * cell, sy + y * cell + wave, 0);
+      c.m.position.lerp(v2, e);
+      c.m.position.x += c.d.x * 0.2 * arc;
+      c.m.position.y += c.d.y * 0.22 * arc;
+      c.m.position.z += (2 + c.k * 3) * arc;
+      // in the word every piece shows a coloured side
+      qb.setFromUnitVectors(c.st[0][0], face);
+      c.m.quaternion.copy(c.q).slerp(qb, e);
+      q1.setFromAxisAngle(axis(n % 3), arc * 3);
+      c.m.quaternion.premultiply(q1);
+      c.m.scale.setScalar(pulse + ((cell * 0.93) / 1.5 - pulse) * e);
+      if (tall) {
+        v2.set(0, 1, 0).applyQuaternion(qb.invert());
+        c.m.scale.multiply(v2.set(1 + Math.abs(v2.x) * tall * e, 1 + Math.abs(v2.y) * tall * e, 1 + Math.abs(v2.z) * tall * e));
+      }
+    });
+    if (T >= 8) finish();
+  }
+  function finish() {
+    show = -1;
+    frame(1);
+    gold = true;
+    group.quaternion.copy(from);
+    dirty = true;
+    onShow('end');
+  }
   let turn = null,
     anim = null,
     mode = null,
@@ -98,15 +177,29 @@ export function makeCube(group, put, onSolved) {
   };
   return {
     group,
+    stage: [0, 0, 1],
+    get show() {
+      return show < 0 ? 0 : smooth(show / 1.1) * (1 - smooth((show - 6.4) / 1.4));
+    },
     get busy() {
       return !!mode;
     },
     get turned() {
       return calm > 0;
     },
-    over: ray => !!hit(ray),
+    get clock() {
+      return show;
+    },
+    set clock(t) {
+      show = t;
+    },
+    finishTurn() {
+      anim = { a: 1, layer: 1, w: 0, n: 1 };
+    },
+    over: ray => show < 0 && !!hit(ray),
     around: ray => ray.distanceToPoint(group.getWorldPosition(v1)) < 4.6,
     down(ray, x, y) {
+      if (show >= 0) return false;
       if (anim) return true;
       const h = hit(ray);
       sx = x;
@@ -155,9 +248,12 @@ export function makeCube(group, put, onSolved) {
       turn = null;
     },
     rest() {
+      if (show >= 0) finish();
       calm = 0;
     },
     tick(dt, ca, still) {
+      if (show >= 0 && still) finish();
+      if (show >= 0) return perform(dt, this);
       if (!calm && !still) {
         q1.setFromAxisAngle(axis(1), dt * 0.28);
         group.quaternion.premultiply(q1).normalize();
@@ -172,7 +268,18 @@ export function makeCube(group, put, onSolved) {
         if (still || Math.abs(g - anim.w) < 0.03) {
           if (anim.n) {
             commit(anim.a, anim.layer, anim.n);
-            if (solved()) onSolved();
+            since ||= performance.now();
+            turns++;
+            if (solved() && !done) {
+              done = true;
+              onSolved((performance.now() - since) / 1000, turns);
+              if (still) frame(1);
+              else {
+                from = group.quaternion.clone();
+                show = 0;
+              }
+              since = turns = 0;
+            } else if (!solved()) done = false;
           }
           anim = null;
         } else ({ a, layer, w } = anim);
@@ -197,6 +304,19 @@ export function makeCube(group, put, onSolved) {
         c.m.scale.setScalar(0.35 + 0.65 * e);
       }
     },
-    _test: { all, commit, solved },
+    _test: {
+      all,
+      commit,
+      solved,
+      // everything in place except for one turn
+      almost() {
+        for (const c of all) {
+          c.pos.copy(c.home);
+          c.q.identity();
+        }
+        commit(1, 1, -1);
+        dirty = true;
+      },
+    },
   };
 }

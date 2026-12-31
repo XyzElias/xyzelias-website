@@ -668,8 +668,9 @@ h1 {
   rotate: 6deg;
   transform-origin: 50% 100%;
   transition:
-    translate 0.5s var(--out),
-    rotate 0.5s var(--out);
+    translate 0.6s cubic-bezier(0.5, 0, 0.7, -0.3),
+    rotate 0.6s ease-in,
+    visibility 0s 0.6s;
   visibility: hidden;
 }
 .live #peek.on {

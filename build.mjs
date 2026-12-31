@@ -2,30 +2,32 @@ import { build } from 'esbuild';
 import { cpSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'fs';
 import { createHash } from 'crypto';
 const F = 'node_modules/@fontsource-variable/';
-rmSync('dist', { recursive: true, force: true });
-mkdirSync('dist');
-cpSync('public', 'dist', { recursive: true });
-cpSync(F + 'big-shoulders-display/files/big-shoulders-display-latin-wght-normal.woff2', 'dist/display.woff2');
-cpSync(F + 'hanken-grotesk/files/hanken-grotesk-latin-wght-normal.woff2', 'dist/text.woff2');
+const OUT = process.env.BAKE ? 'dist-bake' : 'dist';
+rmSync(OUT, { recursive: true, force: true });
+mkdirSync(OUT);
+cpSync('public', OUT, { recursive: true });
+cpSync(F + 'big-shoulders-display/files/big-shoulders-display-latin-wght-normal.woff2', OUT + '/display.woff2');
+cpSync(F + 'hanken-grotesk/files/hanken-grotesk-latin-wght-normal.woff2', OUT + '/text.woff2');
 await build({
   entryPoints: ['src/main.js', 'src/style.css'],
   bundle: true,
   minify: true,
   format: 'esm',
-  outdir: 'dist',
+  outdir: OUT,
   external: ['*.woff2'],
   legalComments: 'none',
+  define: { BAKE: process.env.BAKE ? 'true' : 'false' },
 });
 let h = readFileSync('src/index.html', 'utf8').replaceAll('%ORIGIN%', process.env.ORIGIN || '');
 for (const f of ['main.js', 'style.css'])
   h = h.replace(
     '/' + f,
     `/${f}?v=${createHash('md5')
-      .update(readFileSync('dist/' + f))
+      .update(readFileSync(OUT + '/' + f))
       .digest('hex')
       .slice(0, 8)}`,
   );
-writeFileSync('dist/index.html', h);
+writeFileSync(OUT + '/index.html', h);
 
 await build({
   entryPoints: ['server/lights.js'],

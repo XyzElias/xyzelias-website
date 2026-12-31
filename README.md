@@ -14,7 +14,7 @@ No game engine and no 3D models: every block, tree, house and shadow is generate
 ## Things to try
 
 - **Touch the ground.** Blocks lift under the pointer, a click sends a ripple through the world.
-- **Turn the cube.** It is a real one, scrambled on every visit. Solve it and see.
+- **Turn the cube.** It is a real one, scrambled on every visit. Solving it is worth it.
 - **Leave a light.** Every visitor gets exactly one, and everybody sees it live. Old lights become stars in the night sky.
 - **Say hi to the character.** Hover to talk, click for a face. Clicking a lot is allowed.
 - **Open the console.** There is something in there.
@@ -45,6 +45,7 @@ Each season brings its own colours, weather and things to click: rockets to laun
 Some details I care about:
 
 - Things that belong together move together. A tree and its block share one anchor, so nothing slides through anything.
+- Shadows are real. The world has a shadow map, moving things have their own, and the hand-drawn character gets a round body just to throw the right shadow ([`src/bake.js`](src/bake.js)).
 - The pointer uses the same maths as the shader, so you hit a block where you see it, even while it is moving.
 - Quality steps down on its own when a device struggles.
 - Reduced motion is respected, and without WebGL or JavaScript it is still a normal, readable page.
@@ -63,7 +64,7 @@ npm test          # builds, then tests the lights service
 PORT=8742 FILE=./data/lights.json ORIGINS=https://your.site node server/dist/lights.mjs
 ```
 
-Send `/api/` to that port. Without it the site still works, your light just stays on your own device.
+Send `/api/` to that port, through a proxy that sets `X-Real-IP` itself. The service limits every visitor, every network and new lights as a whole, so a script cannot take over the world. Without it the site still works, your light just stays on your own device.
 
 ## Credits
 

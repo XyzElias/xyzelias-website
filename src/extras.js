@@ -74,18 +74,16 @@ const pic = r => {
   return o;
 };
 export const SHAPES = [
-  pic([
-    '..##...##..',
-    '.####.####.',
-    '.####.####.',
-    '..##...##..',
-    '##.......##',
-    '##.#####.##',
-    '...#####...',
-    '..#######..',
-    '..#######..',
-    '...##.##...',
-  ]),
+  // a five-pointed star: its outline, a smaller one inside and the centre
+  [1.05, 0.62, 0.25].flatMap((k, n) =>
+    Array.from({ length: [50, 30, 10][n] }, (_, i, N = [50, 30, 10][n]) => {
+      const c = q => [Math.sin((q * Math.PI) / 5) * (q % 2 ? 0.42 : 1), Math.cos((q * Math.PI) / 5) * (q % 2 ? 0.42 : 1)],
+        q = (i / N) * 10,
+        [a, b] = [c(Math.floor(q)), c((Math.floor(q) + 1) % 10)],
+        t = q % 1;
+      return [(a[0] + (b[0] - a[0]) * t) * k, (a[1] + (b[1] - a[1]) * t) * k];
+    }),
+  ),
   pic([
     '.###...###.',
     '#####.#####',
@@ -151,21 +149,21 @@ export function screens() {
     last = n;
     x.clearRect(0, 0, 1024, 640);
     rr(x, 0, 0, 1024, 640, 44, '#1d1830');
-    rr(x, 0, 0, 1024, 84, [44, 44, 0, 0], '#2a2342');
+    rr(x, 0, 0, 1024, 96, [44, 44, 0, 0], '#2a2342');
     ['#ff7f6b', '#ffcf6b', '#5fe0cf'].forEach((c, i) => {
       x.fillStyle = c;
       x.beginPath();
-      x.arc(52 + i * 40, 42, 11, 0, 7);
+      x.arc(54 + i * 42, 48, 12, 0, 7);
       x.fill();
     });
-    x.font = '600 26px Hanken';
-    x.fillStyle = '#b9b0d8';
+    x.font = '600 44px Hanken';
+    x.fillStyle = '#e6defa';
     x.textAlign = 'center';
-    x.fillText('world.js', 512, 51);
+    x.fillText('world.js', 512, 63);
     x.textAlign = 'left';
-    x.font = '500 41px ui-monospace,Menlo,Consolas,monospace';
+    x.font = '600 43px ui-monospace,Menlo,Consolas,monospace';
     let X = 60,
-      Y = 152,
+      Y = 166,
       k = n;
     for (const c of CODE) {
       if (k <= 0) break;

@@ -21,6 +21,7 @@ import {
 } from './world.js';
 import * as W from './scene.js';
 import { music, SHAPES, screens } from './extras.js';
+import { bake } from './bake.js';
 import * as SH from './shaders.js';
 import { makeCube } from './cube.js';
 import { THEMES, TOYS, choose, nameFor, bat, year, yearBlocks } from './seasons.js';
@@ -136,66 +137,107 @@ async function boot() {
     small = Math.min(screen.width, screen.height) < 700;
   const lights = Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)),
     lcol = Array.from({ length: 8 }, () => new THREE.Vector3(1, 0.62, 0.3));
-  // Characters: where a paw, arm or leg touches the ground (fraction of width and height), plus the shadow radius
+  // Characters are drawn with depth, so a paw further back sits higher in the picture. base lists where the drawing
+  // meets the ground (fraction of width, fraction of height), at is the camera's distance and height it was placed for,
+  // rest is how far up the drawing still lies on the ground.
   const FIG = {
     wave: {
+      body: 0.02,
       h: 2.5,
       x: -160 + OFF,
       y: GY,
       z: 113,
-      pts: [
-        [0.415, 0.018, 0.3],
-        [0.72, 0.05, 0.3],
+      at: [7, 2],
+      rest: 0.02,
+      base: [
+        [0, 0.004],
+        [0.47, 0.004],
+        [0.66, 0.036],
+        [1, 0.036],
       ],
     },
     laptop: {
+      body: 0.03,
       h: 1.85,
       x: -80 + OFF,
       y: GY + 0.7,
       z: 111.6,
+      at: [8.4, 1.3],
+      rest: 0.12,
       edge: [-80.5, -74.3, 107.9, 112.9],
-      pts: [
-        [0.6, 0.02, 0.3],
-        [0.88, 0.05, 0.3],
-        [0.46, 0.12, 0.62],
-        [0.3, 0.05, 0.36],
-        [0.08, 0.12, 0.3],
-        [0.8, 0.16, 0.5],
+      base: [
+        [0, 0.075],
+        [0.05, 0.05],
+        [0.12, 0.02],
+        [0.4, 0.007],
+        [0.6, 0.003],
+        [0.7, 0.04],
+        [0.88, 0.037],
+        [1, 0.07],
       ],
     },
     cool: {
+      body: 0.02,
       h: 2.5,
       x: OFF,
       y: -37,
       z: 112.4,
-      pts: [
-        [0.465, 0.018, 0.3],
-        [0.84, 0.055, 0.3],
+      at: [7.6, 2],
+      rest: 0.02,
+      base: [
+        [0, 0.004],
+        [0.54, 0.004],
+        [0.74, 0.037],
+        [1, 0.037],
       ],
     },
     goober: {
       h: 1.62,
-      x: 2.9,
+      x: 3,
       y: -1.2,
       z: -7.4,
-      edge: [0.9, 4.9, -9.3, -6.3],
-      pts: [
-        [0.08, 0.05, 0.26],
-        [0.35, 0.01, 0.28],
-        [0.55, 0.12, 0.6],
-        [0.8, 0.15, 0.5],
+      at: [7.4, 1.2],
+      rest: 0.035,
+      edge: [0.9, 4.9, -10.3, -6.3],
+      base: [
+        [0, 0.05],
+        [0.1, 0.055],
+        [0.25, 0.06],
+        [0.33, 0.006],
+        [0.39, 0.006],
+        [0.47, 0.08],
+        [0.55, 0.115],
+        [0.75, 0.15],
+        [0.9, 0.165],
+        [1, 0.2],
       ],
     },
   };
-  const uRip = [0, 1, 2].map(() => new THREE.Vector4(0, -999, 0, 99)),
+  const SHARP = { value: -0.5 }, // how crisp drawings are sampled, follows the resolution
+    uRip = [0, 1, 2].map(() => new THREE.Vector4(0, -999, 0, 99)),
     uPtr = new THREE.Vector4(0, -999, 0, 0),
-    KEY = new THREE.Vector3(0.62, 0.62, -0.22).normalize(),
+    KEY = new THREE.Vector3(0.5, 0.62, -0.42).normalize(),
     SN = small ? 1024 : 1536,
     SR = 44;
   const srt = new THREE.WebGLRenderTarget(SN, SN, { depthBuffer: true, generateMipmaps: false });
   srt.depthTexture = new THREE.DepthTexture(SN, SN);
   srt.depthTexture.compareFunction = THREE.LessEqualCompare;
   srt.depthTexture.minFilter = srt.depthTexture.magFilter = THREE.LinearFilter;
+  // The world stands still, so its shadow map is only redrawn now and then. Everything that moves by itself has its
+  // own small one, redrawn in every frame.
+  const DN = small ? 768 : 1024,
+    DR = 32,
+    drt = new THREE.WebGLRenderTarget(DN, DN, { depthBuffer: true, generateMipmaps: false });
+  drt.depthTexture = new THREE.DepthTexture(DN, DN);
+  drt.depthTexture.compareFunction = THREE.LessEqualCompare;
+  drt.depthTexture.minFilter = drt.depthTexture.magFilter = THREE.LinearFilter;
+  // Both maps have to exist before the first block is drawn, an empty one would make the graphics card drop every face
+  for (const r of [srt, drt]) {
+    renderer.setRenderTarget(r);
+    renderer.clear();
+  }
+  renderer.setRenderTarget(null);
+  const sunD = new THREE.OrthographicCamera(-DR, DR, DR, -DR, 1, 190);
   const sun = new THREE.OrthographicCamera(-SR, SR, SR, -SR, 1, 190),
     U = {
       uNight: { value: 0 },
@@ -213,6 +255,10 @@ async function boot() {
       uRecv: { value: 1 },
       uSh: { value: srt.depthTexture },
       uShM: { value: new THREE.Matrix4() },
+      uSd: { value: drt.depthTexture },
+      uSdM: { value: new THREE.Matrix4() },
+      uDx: { value: 1 / DN },
+      uDy: { value: new THREE.Vector4(9, 9, -9, -9) },
       uKey: { value: KEY },
       uTx: { value: 1 / SN },
       uSk: { value: [...T0.sky, ...T0.night].map(c => new THREE.Vector3(...c)) },
@@ -249,6 +295,7 @@ async function boot() {
   put(W.sails(), mill);
   add(mill, null, ...pr.mill);
   mill.userData.cast = true;
+  mill.userData.reach = 9;
   const cA = [1, 0.52, 0.42],
     cB = [1, 0.82, 0.45],
     cC = [0.3, 0.86, 0.8],
@@ -262,19 +309,47 @@ async function boot() {
     if (i === 10) g.userData.k = 0.8;
     gates.push(g);
   }
+  // Solving the cube: it bursts apart, its 26 pieces spell GG! between the fireworks and come back framed in gold
+  let solvedText = '';
+  function onShow(e) {
+    const c = cubeG.position;
+    cubeG.userData.reach = e === 'end' ? 4.4 : 14;
+    if (e === 'burst') {
+      ripple(OFF + 2, -37, 108, 1);
+      burst(new THREE.Vector3(c.x, c.y, c.z - 2), 0, 2);
+    } else if (e === 'spell')
+      for (let i = 0; i < 9; i++)
+        setTimeout(
+          () =>
+            burst(
+              new THREE.Vector3(c.x + (wide ? mix(-15, 5, R()) : mix(-5, 5, R())), c.y + mix(0, wide ? 5 : 9, R()), c.z - 7),
+              i % 3 ? undefined : 0,
+              mix(0.9, 1.5, R()),
+            ),
+          i * 330,
+        );
+    else {
+      say(solvedText);
+      peek('gg');
+      if (!still.matches) burst(new THREE.Vector3(c.x, c.y, c.z - 3), 0, 2.2);
+    }
+  }
   // The cube puts itself together when you arrive
   const cubeG = add(new THREE.Group()),
-    cube = makeCube(
-      cubeG,
-      (l, m) => put(l, m, true, undefined, false, lone),
-      () => {
-        for (let i = 0; i < 6; i++)
-          setTimeout(() => burst(cubeG.position.clone().add(new THREE.Vector3((R() - 0.5) * 9, (R() - 0.3) * 7, -3))), i * 260);
-        peek('gg');
-        say('Solved. Respect.');
+    cube = makeCube(cubeG, (l, m) => put(l, m, true, undefined, false, lone), {
+      gold: store.get('xyz-gold') === '1',
+      onSolved(sec, turns) {
+        const best = +store.get('xyz-best') || 0,
+          m = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+        store.set('xyz-gold', '1');
+        if (!best || sec < best) store.set('xyz-best', String(Math.round(sec)));
+        solvedText = `Solved in ${m(sec)} with ${turns} ${turns === 1 ? 'turn' : 'turns'}${best && sec < best ? ', your new best' : ''}. The gold cube is yours`;
+        if (still.matches) onShow('end');
       },
-    );
+      onShow: e => onShow(e),
+    });
   cubeG.userData.cast = true;
+  cubeG.userData.reach = 4.4;
   const skyM = mat(
       'varying vec3 vD;void main(){vD=position;vec4 p=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);gl_Position=p.xyww;}',
       SH.skyFS,
@@ -285,27 +360,55 @@ async function boot() {
   sky.frustumCulled = false;
   sky.renderOrder = 1;
 
-  // Character with contact shadow
-  const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-    blob = new THREE.ShaderMaterial({
+  const loader = new THREE.TextureLoader(),
+    sprites = {},
+    // The same tones the shadows of the blocks have
+    TONE = 'mix(vec3(.58,.62,.74),vec3(.70,.67,.69),uNight)',
+    multiply = {
       transparent: true,
       depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.ZeroFactor,
+      blendDst: THREE.SrcColorFactor,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-      vertexShader: SH.plainVS,
-      fragmentShader:
-        'varying vec2 vU;void main(){float r=length(vU*2.-1.);gl_FragColor=vec4(.10,.06,.18,.62*smoothstep(1.,.1,r));}',
-    }),
-    loader = new THREE.TextureLoader(),
-    sprites = {};
-  // The character is a flat plane in the world. Its shadow is the same outline, laid onto the ground towards the viewer.
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    },
+    CLIP = 'if(vP.x<uE.x||vP.x>uE.y||vP.y<uE.z||vP.y>uE.w)discard;';
+  // Every column of the drawing is pushed back to the point where it really touches the ground. Seen from the station it
+  // looks exactly as drawn, but paws, tail and body all stand on the floor, from any height, and cast their shadow from there.
+  function stand(f, w) {
+    const nx = 64,
+      ny = 20,
+      g = new THREE.PlaneGeometry(1, 1, nx, ny),
+      P = g.attributes.position,
+      T = g.attributes.uv,
+      [D, H] = f.at;
+    for (let i = 0; i < P.count; i++) {
+      const u = T.getX(i),
+        v = T.getY(i);
+      let n = 1;
+      while (n < f.base.length - 1 && f.base[n][0] < u) n++;
+      const [a, A] = f.base[n - 1],
+        [b, B] = f.base[n],
+        lo = mix(A, B, clamp((u - a) / (b - a))) * f.h,
+        // legs start at different depths but share one body
+        k = H / (H - (f.body === undefined ? lo : mix(lo, f.body * f.h, ss(0.02, 0.34, v)))),
+        // the camera stands to the left of the character, so columns move along its line of sight
+        cx = 0.5 - OFF;
+      P.setXYZ(i, cx + ((u - 0.5) * w - cx) * k, H + (v * f.h - H) * k, D * (1 - k));
+    }
+    g.computeBoundingSphere();
+    return g;
+  }
   const ready = Object.entries(FIG).map(async ([n, f]) => {
     const t = await loader.loadAsync(`/${n}.webp`),
       el = t.image,
       w = (f.h * el.width) / el.height,
-      G = add(new THREE.Group()),
-      geo = new THREE.PlaneGeometry(w, f.h).translate(0, f.h / 2, 0);
+      geo = stand(f, w),
+      uE = { value: new THREE.Vector4(...(f.edge || [-1e4, 1e4, -1e4, 1e4])) },
+      uA = { value: el.width / el.height };
     t.premultiplyAlpha = true;
     t.minFilter = THREE.LinearMipmapLinearFilter;
     t.anisotropy = 4;
@@ -315,74 +418,86 @@ async function boot() {
         transparent: true,
         premultipliedAlpha: true,
         depthWrite: false,
-        uniforms: { m: { value: t }, a: { value: 1 }, uNight: U.uNight },
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+        uniforms: { m: { value: t }, a: { value: 1 }, uNight: U.uNight, uB: SHARP },
         vertexShader: SH.plainVS,
         fragmentShader:
-          'varying vec2 vU;uniform sampler2D m;uniform float a,uNight;void main(){vec4 c=texture2D(m,vU,-.35);if(c.a<.01)discard;c.rgb*=mix(vec3(1.,.965,.955),vec3(.80,.81,.95),uNight);gl_FragColor=c*a;}',
+          'varying vec2 vU;uniform sampler2D m;uniform float a,uNight,uB;void main(){vec4 c=texture2D(m,vU,uB);if(c.a<.01)discard;c.rgb*=mix(vec3(1.,.965,.955),vec3(.80,.81,.95),uNight);gl_FragColor=c*a;}',
       }),
       f.x,
       f.y,
       f.z,
     );
     body.renderOrder = 4;
+    // The shadow: the outline laid down along the same sun that lights the blocks, softer the higher the part is.
+    // Sun and pose never change, so it is painted ahead of time by bake.js, seen from above, and simply lies on the ground.
+    const P = geo.attributes.position,
+      box = [1e9, 1e9, -1e9, -1e9];
+    for (let i = 0; i < P.count; i++) {
+      const h = Math.max(0, P.getY(i)),
+        x = f.x + P.getX(i) - (h * KEY.x) / KEY.y,
+        z = f.z + P.getZ(i) - (h * KEY.z) / KEY.y;
+      box[0] = Math.min(box[0], x - 0.1);
+      box[1] = Math.min(box[1], z - 1);
+      box[2] = Math.max(box[2], x + 0.1);
+      box[3] = Math.max(box[3], z + 0.1);
+    }
+    if (f.edge) box.forEach((v, i) => (box[i] = clamp(v, f.edge[i % 2 ? 2 : 0], f.edge[i % 2 ? 3 : 1])));
+    let shade;
+    if (BAKE) shade = bake(renderer, { n, el, t, geo, f, box, KEY, A: uA.value });
+    else {
+      shade = await loader.loadAsync(`/shadow-${n}.webp`);
+      shade.minFilter = THREE.LinearMipmapLinearFilter;
+      shade.anisotropy = 8;
+    }
     const cast = add(
+      new THREE.PlaneGeometry(box[2] - box[0], box[3] - box[1]).rotateX(-Math.PI / 2),
+      new THREE.ShaderMaterial({
+        ...multiply,
+        uniforms: { m: { value: shade }, a: { value: 0 }, uNight: U.uNight },
+        vertexShader: SH.plainVS,
+        fragmentShader: `varying vec2 vU;uniform sampler2D m;uniform float a,uNight;void main(){gl_FragColor=vec4(mix(vec3(1.),${TONE},a*texture2D(m,vec2(vU.x,1.-vU.y)).r),1.);}`,
+      }),
+      (box[0] + box[2]) / 2,
+      f.y + 0.012,
+      (box[1] + box[3]) / 2,
+    );
+    cast.renderOrder = 2;
+    // Where something rests on the ground no light gets in: a soft dark seam right along the lower outline
+    const seam = add(
       geo,
       new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        ...multiply,
         uniforms: {
           m: { value: t },
           a: { value: 0 },
-          uA: { value: el.width / el.height },
-          uS: { value: new THREE.Vector2(...(f.edge ? [-0.8, 0.5] : [-0.8, 0.85])) },
-          uE: { value: new THREE.Vector4(...(f.edge || [-1e4, 1e4, -1e4, 1e4])) },
+          uA,
+          uE,
+          uR: { value: f.rest },
+          uH: { value: f.h },
+          uF: { value: f.y + 0.014 },
+          uNight: U.uNight,
         },
         vertexShader:
-          'varying vec2 vU,vP;uniform vec2 uS;void main(){vU=uv;vec4 w=modelMatrix*vec4(position.x+position.y*uS.x,0.,position.y*uS.y,1.);vP=w.xz;gl_Position=projectionMatrix*viewMatrix*w;}',
-        fragmentShader:
-          'varying vec2 vU,vP;uniform sampler2D m;uniform float a,uA;uniform vec4 uE;void main(){if(vP.x<uE.x||vP.x>uE.y||vP.y<uE.z||vP.y>uE.w)discard;float r=.006+.030*vU.y,s=0.;for(int i=0;i<16;i++){float k=float(i)+.5,q=sqrt(k/16.)*r,g=k*2.39996;s+=texture2D(m,vU+vec2(cos(g)/uA,sin(g))*q,1.).a;}gl_FragColor=vec4(.17,.09,.29,a*s/16.);}',
+          'varying vec2 vU,vP;varying float vH;uniform float uF;void main(){vU=uv;vH=position.y;vec4 w=modelMatrix*vec4(position,1.);float H=max(cameraPosition.y-uF,.02),k=H/max(H*.25,cameraPosition.y-w.y);w.xyz=cameraPosition+(w.xyz-cameraPosition)*k;vP=w.xz;gl_Position=projectionMatrix*viewMatrix*w;}',
+        fragmentShader: `varying vec2 vU,vP;varying float vH;uniform sampler2D m;uniform float a,uA,uH,uR,uNight;uniform vec4 uE;void main(){float h=vH/uH;if(h>uR+.05)discard;${CLIP}float s=0.;for(int i=0;i<16;i++){float k=float(i)+.5,q=sqrt(k/16.),g=k*2.39996;s+=texture2D(m,vU+vec2(cos(g)*.018/uA,sin(g)*.015+.011)*q,1.).a;}s=s/16.*(1.-smoothstep(uR,uR+.05,h));gl_FragColor=vec4(mix(vec3(1.),${TONE}*.66,a*smoothstep(0.,.75,s)),1.);}`,
       }),
       f.x,
-      f.y + 0.012,
+      f.y,
       f.z,
-      G,
     );
-    cast.renderOrder = 2;
-    sprites[n] = {
-      n,
-      f,
-      el,
-      w,
-      hop: 0,
-      visible: false,
-      G,
-      body,
-      cast,
-      fade: 1,
-      px: [0, 0, 1],
-      pts: f.pts.map(([u, h, r]) => {
-        const s = add(flat, blob, 0, 0, 0, G);
-        s.renderOrder = 3;
-        return { s, dx: (u - 0.5) * w, h: h * f.h, r };
-      }),
-    };
+    seam.renderOrder = 3;
+    seam.frustumCulled = cast.frustumCulled = false;
+    sprites[n] = { n, f, el, w, hop: 0, visible: false, body, cast, seam, fade: 1, px: [0, 0, 1] };
   });
   function ground(s) {
-    const { f, pts, G, cast } = s,
-      o = cam.position,
-      H = o.y - f.y;
-    G.visible = s.visible && H > 0.3 && o.z > f.z + 1;
-    if (!G.visible) return;
-    for (const p of pts) {
-      const k = H / Math.max(0.2, H - p.h);
-      p.s.position.set(o.x + (f.x + p.dx - o.x) * k, f.y + 0.014, o.z + (f.z - o.z) * k);
-      p.s.scale.set(p.r * 2.1 * k, 1, p.r * 1.3 * k);
-    }
-    cast.material.uniforms.a.value = mix(0.5, 0.46, U.uNight.value) * s.fade;
+    const { f, cast, seam } = s,
+      H = cam.position.y - f.y;
+    cast.visible = seam.visible = s.visible && H > 0.02 && cam.position.z > f.z + 1;
+    cast.material.uniforms.a.value = s.fade;
+    seam.material.uniforms.a.value = s.fade * ss(0.02, 0.4, H);
   }
   const fa = new THREE.Vector3(),
     fb = new THREE.Vector3();
@@ -422,6 +537,18 @@ async function boot() {
         new THREE.PlaneGeometry(w, (w * c.height) / c.width),
         new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }),
       );
+      m.material.onBeforeCompile = s => {
+        s.uniforms.uB = SHARP;
+        s.fragmentShader =
+          'uniform float uB;' +
+          s.fragmentShader.replace('#include <map_fragment>', 'diffuseColor*=texture2D(map,vMapUv,uB-.25);');
+      };
+      // It floats, but it still blocks the sun
+      const c2 = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false }));
+      c2.visible = false;
+      c2.userData.shadowOf = m;
+      c2.userData.reach = 4;
+      scene.add(c2);
       m.renderOrder = 3;
       scene.add(m);
       return m;
@@ -651,7 +778,7 @@ async function boot() {
       return 'ich';
     }
   })();
-  const lampM = put([], scene, false, 110),
+  const lampM = put([], scene, true, 110),
     say = t => {
       note.textContent = t;
       note.classList.add('on');
@@ -690,6 +817,8 @@ async function boot() {
       );
     }
     lampM.set(l);
+    lampM.userData.cast = popping && l.length > 0;
+    lampM.userData.reach = 99;
     lampM.frustumCulled = false;
   }
   const drop = k => {
@@ -826,7 +955,8 @@ async function boot() {
           open(0);
         }
       } else if (want === at) {
-        if (q.status === 429) back('That was a lot of moving. Try again later');
+        if (q.status === 429)
+          back(saved ? 'That was a lot of moving. Try again later' : 'So many new lights right now. Try again a bit later');
         else back(q.status === 409 ? 'Someone was faster. Try the spot next to it' : 'Could not save that, try again later');
       }
     } catch {
@@ -1102,7 +1232,7 @@ async function boot() {
   let eat = false,
     grab = null;
   const cubeHit = e => {
-    if (!cubeOn()) return false;
+    if (!cubeOn() || cube.clock >= 0) return false;
     const v = ndc(e);
     if (onFig(v)) return false;
     const r = aim(v);
@@ -1176,6 +1306,7 @@ async function boot() {
         { blending: THREE.NormalBlending },
       );
       f.visible = false;
+      f.renderOrder = 3;
       return { f, t: 9 };
     }),
     FC = T0.sparks;
@@ -1233,21 +1364,23 @@ async function boot() {
           ),
         };
       });
-  window.__dbg = {
-    cube,
-    toys: () =>
-      toys.map(q => {
-        const v = new THREE.Vector3(q.x, q.y + q.k.h * 0.5 + (q.k.float ? 0.5 : 0), q.z).project(cam);
-        return {
-          kind: q.kind,
-          x: ((v.x + 1) / 2) * innerWidth,
-          y: ((1 - v.y) / 2) * stage.clientHeight,
-          ok: v.z < 1 && Math.abs(v.x) < 0.97 && Math.abs(v.y) < 0.97,
-          t: q.t,
-          gone: q.gone,
-        };
-      }),
-  };
+  if (['localhost', '127.0.0.1'].includes(location.hostname))
+    window.__dbg = {
+      p: () => p,
+      cube,
+      toys: () =>
+        toys.map(q => {
+          const v = new THREE.Vector3(q.x, q.y + q.k.h * 0.5 + (q.k.float ? 0.5 : 0), q.z).project(cam);
+          return {
+            kind: q.kind,
+            x: ((v.x + 1) / 2) * innerWidth,
+            y: ((1 - v.y) / 2) * stage.clientHeight,
+            ok: v.z < 1 && Math.abs(v.x) < 0.97 && Math.abs(v.y) < 0.97,
+            t: q.t,
+            gone: q.gone,
+          };
+        }),
+    };
   const eggs = toys.filter(q => q.kind === 'egg');
   let found = 0;
   const toyAt = v => {
@@ -1365,9 +1498,10 @@ async function boot() {
         const g = add(new THREE.Group()),
           k = bat(),
           w = [new THREE.Group(), new THREE.Group()];
-        put(k.body, g, false, undefined, false, lone);
+        put(k.body, g, true, undefined, false, lone);
+        g.userData.cast = true;
         for (const q of w) {
-          put(k.wing, q, false, undefined, false, lone);
+          put(k.wing, q, true, undefined, false, lone);
           g.add(q);
         }
         return { g, w, n };
@@ -1375,7 +1509,6 @@ async function boot() {
   let yb;
   if (T0.name === 'newyear') {
     yb = put(yearBlocks(-142.6, GY + 5, 84), scene, true, 80, false, lone);
-    yb.userData.cast = true;
   }
   let nextFw = 0,
     lastYear = new Date().getFullYear();
@@ -1477,34 +1610,51 @@ async function boot() {
     cancelAnimationFrame(glide);
     glide = 0;
   };
+  // [where the camera has almost arrived, end of that range, where it glides to], forwards and backwards.
+  // Everything outside is yours: on the way between two stations nothing pulls.
+  const SOFT = {
+    1: [
+      [0.144, 0.169, 0.17],
+      [0.464, 0.489, 0.49],
+      [0.774, 0.799, 0.8],
+      [0.92, 0.999, 1],
+    ],
+    '-1': [
+      [0.001, 0.05, 0],
+      [0.221, 0.246, 0.22],
+      [0.541, 0.566, 0.54],
+      [0.813, 0.836, 0.812],
+    ],
+  };
   function settle() {
     if (touching || glide || still.matches || document.hidden || grab !== null) return;
     const y0 = scrollY,
-      q = y0 / Math.max(1, range());
-    let to;
-    for (const s of Object.values(STOPS)) {
-      const d = s - q,
-        a = Math.abs(d),
-        ahead = Math.sign(d) === way;
-      if (a > (s === 0 || s === 1 ? 0.006 : 0.03) && ahead && a < 0.115 && (to === undefined || a < Math.abs(to - q))) to = s;
-      else if (a <= 0.03) return;
-    }
+      q = y0 / Math.max(1, range()),
+      to = SOFT[way]?.find(([a, b]) => q > a && q < b)?.[2];
     if (to === undefined) return;
     const y1 = to * range(),
       t0 = performance.now(),
-      ms = 650 + 6500 * Math.abs(to - q);
+      ms = 600 + 8000 * Math.abs(to - q);
+    let set = y0;
     const step = t => {
+      // someone else moved the page, for example with the scrollbar: let go at once
+      if (Math.abs(scrollY - set) > 2) {
+        glide = 0;
+        way = Math.sign(scrollY - set);
+        lastY = scrollY;
+        return later();
+      }
       const k = clamp((t - t0) / ms),
         e = k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2;
       scrollTo({ top: y0 + (y1 - y0) * e, behavior: 'instant' });
+      set = lastY = scrollY;
       glide = k < 1 ? requestAnimationFrame(step) : 0;
-      lastY = scrollY;
     };
     glide = requestAnimationFrame(step);
   }
   const later = () => {
     clearTimeout(idle);
-    idle = setTimeout(settle, 320);
+    idle = setTimeout(settle, 450);
   };
   addEventListener(
     'scroll',
@@ -1576,10 +1726,12 @@ async function boot() {
     cam.aspect = asp;
     cam.fov = wide ? 45 : 58;
     renderer.setPixelRatio(dpr);
+    SHARP.value = dpr < 1.3 ? -0.6 : -0.4;
     renderer.setSize(w, h, false);
     PXU.value = (h * dpr) / (2 * Math.tan((cam.fov * Math.PI) / 360));
     U.uDisc.value.set(...(wide ? [Math.min(0.39, asp * 0.414 * 0.6), 0.1, 0.185] : [0, 0.055, 0.125]), 0);
     cubeG.position.set(wide ? 9 : 2.6, wide ? -31.7 : -32.2, wide ? 101 : 98);
+    cube.stage = wide ? [-3.7, -0.1, 1.02] : [0, 0.5, 0.86];
     onSize();
     if (w !== lastW || wide !== lastWide || Math.abs(asp / lastA - 1) > 0.03) {
       lastW = w;
@@ -1614,31 +1766,61 @@ async function boot() {
   sun.updateMatrixWorld();
   const toL = new THREE.Matrix4().extractRotation(sun.matrixWorld).invert(),
     fromL = toL.clone().invert();
-  function shadows(cx, cy, cz, busy) {
-    if (shN++ % (busy === 2 ? 1 : busy ? every : every * 3)) return;
-    /* when something moves, the shadow has to follow in every frame */ sv.set(cx, cy, cz).applyMatrix4(toL);
-    const q = (2 * SR) / SN;
+  const moves = o => o.userData.cast || o.userData.shadowOf;
+  function shadowPass(rt, c, r, n, M, pick, cx, cy, cz) {
+    const q = (2 * r) / n,
+      vis = [];
+    sv.set(cx, cy, cz).applyMatrix4(toL);
     sv.x = Math.round(sv.x / q) * q;
     sv.y = Math.round(sv.y / q) * q;
     sv.applyMatrix4(fromL);
-    sun.position.copy(KEY).multiplyScalar(90).add(sv);
-    sun.updateMatrixWorld();
-    U.uShM.value.multiplyMatrices(sun.projectionMatrix, sun.matrixWorldInverse);
-    const vis = [];
+    c.position.copy(KEY).multiplyScalar(90).add(sv);
+    c.quaternion.copy(sun.quaternion);
+    c.updateMatrixWorld();
+    M.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
     for (const o of scene.children) {
       vis.push(o.visible);
-      o.visible = o.visible && (casters.includes(o) || o.userData.cast);
+      const w = o.userData.shadowOf;
+      if (w && w.visible) {
+        o.position.copy(w.position);
+        o.rotation.copy(w.rotation);
+        o.scale.copy(w.scale);
+      }
+      o.visible = (w ? w.visible : o.visible) && pick(o);
     }
-    for (const c of casters) c.material = depth;
-    U.uSh.value = null;
-    renderer.setRenderTarget(srt);
-    renderer.render(scene, sun);
-    renderer.setRenderTarget(null);
-    U.uSh.value = srt.depthTexture;
-    for (const c of casters) c.material = c.userData.own;
+    renderer.setRenderTarget(rt);
+    renderer.render(scene, c);
     scene.children.forEach((o, i) => {
       o.visible = vis[i];
     });
+  }
+  function shadows(cx, cy, cz, busy) {
+    for (const c of casters) c.material = depth;
+    U.uSh.value = U.uSd.value = null;
+    // when the ground itself moves, its shadow has to follow in every frame
+    if (!(shN++ % (busy === 2 ? 1 : busy ? every : every * 3)))
+      shadowPass(srt, sun, SR, SN, U.uShM.value, o => !moves(o) && casters.includes(o), cx, cy, cz);
+    // the second map only costs something where a moving thing is close enough to throw a shadow into view
+    const near = scene.children.filter(o => {
+      const q = o.userData.shadowOf || o,
+        p = q.position;
+      if (o === lampM) return moves(o);
+      return moves(o) && q.visible && Math.abs(p.x - cx) < 34 && Math.abs(p.y - cy) < 26 && Math.abs(p.z - cz) < 34;
+    });
+    U.uDy.value.set(9, 9, -9, -9);
+    if (near.length) {
+      shadowPass(drt, sunD, DR, DN, U.uSdM.value, moves, cx, cy, cz);
+      const b = U.uDy.value;
+      for (const o of near) {
+        const e = (o.userData.reach || 3) / DR;
+        sv.copy(o.position).applyMatrix4(U.uSdM.value);
+        b.set(Math.min(b.x, sv.x - e), Math.min(b.y, sv.y - e), Math.max(b.z, sv.x + e), Math.max(b.w, sv.y + e));
+      }
+    }
+    renderer.setRenderTarget(null);
+    U.uSh.value = srt.depthTexture;
+    U.uSd.value = drt.depthTexture;
+    for (const c of casters) c.material = c.userData.own;
   }
 
   const dist = $('#dist'),
@@ -1671,6 +1853,11 @@ async function boot() {
     cnt = 0,
     warm = 0,
     level = 0,
+    slow = 0,
+    good = 0,
+    floor = 0,
+    tried = false,
+    full = dpr,
     hov = 0,
     cubeA = -1,
     tipL = null;
@@ -1717,7 +1904,7 @@ async function boot() {
     cam.updateMatrixWorld();
     const night = Math.max(T0.dusk, ss(0.37, 0.54, p));
     U.uNight.value = night;
-    U.uAur.value = level > 1 ? 0 : ss(0.5, 0.7, p);
+    U.uAur.value = Math.max(level > 1 ? 0 : ss(0.5, 0.7, p), 2 * cube.show);
     U.uCx.value = C[0];
     U.uFar.value = mix(118, 100, night);
     titleG.visible = p < 0.16;
@@ -1913,20 +2100,26 @@ async function boot() {
     }
     music.tick(dt);
     U.uAny.value = any ? 1 : 0;
-    shadows(C[0], C[1] - 2, C[2] - 24, any || cube.busy ? 2 : cubeG.visible || goal !== p || shN < 4 ? 1 : 0);
+    shadows(C[0], C[1] - 2, C[2] - 24, any ? 2 : goal !== p || shN < 4 ? 1 : 0);
     renderer.render(scene, cam);
-    // If it runs slowly, quality steps down
-    if (++warm > 40 && raw < 250) {
+    // If it stays slow, quality steps down. Once it has been smooth for a while it steps back up, so one hiccup never leaves the picture soft.
+    if (++warm > 90 && raw < 250) {
       acc += raw;
       if (++cnt === 45) {
-        if (acc / cnt > 21 && level < 5) {
-          level++;
-          if (level === 1) every = 5;
-          else if (level === 2) dpr = Math.min(dpr, 1.2);
-          else if (level === 3) dpr = Math.min(dpr, 1);
-          else dpr *= 0.82;
+        const avg = acc / cnt;
+        slow = avg > 21 ? slow + 1 : 0;
+        good = avg < 17.6 ? good + 1 : 0;
+        const to = slow > 1 && level < 5 ? level + 1 : good > (level > floor ? 12 : 80) && level ? level - 1 : level;
+        if (to !== level) {
+          if (to > level && tried) floor = to; // that step up was too much for this device
+          tried = to < level;
+          if (tried) floor = Math.min(floor, to);
+          level = to;
+          every = level ? 5 : 2;
+          dpr = Math.min(full, [9, 9, 1.25, 1, 0.9, 0.8][level]);
           size();
           root.dataset.level = level;
+          slow = good = 0;
         }
         acc = cnt = 0;
       }

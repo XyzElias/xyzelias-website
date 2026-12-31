@@ -13,7 +13,12 @@ const PORT = +process.env.PORT || 8742,
 const LIFE = 14 * 864e5,
   NEW = 3,
   MOVES = 200,
-  GLOBAL = 40;
+  // A script can send whatever the page can send, so no single visitor or network may use up what belongs to everybody
+  MINUTE = +(process.env.MINUTE ?? 20),
+  GLOBAL = +(process.env.GLOBAL ?? 150),
+  WIDE = 6, // new lights a day from one wider network
+  FRESH = +(process.env.FRESH ?? 40), // new lights an hour from everybody
+  PUSH = +(process.env.PUSH ?? 10); // of those, how many may push out an older light once the world is full
 // If an old light stands on a spot that got reserved later, it moves to the nearest free one
 const keep = (o, l) => {
   if (!Number.isFinite(l[3])) return o;
@@ -43,7 +48,7 @@ try {
   };
 } catch (e) {
   if (e.code !== 'ENOENT') {
-    console.error('Datei unlesbar, breche ab:', e.message);
+    console.error('cannot read the file, stopping:', e.message);
     process.exit(1);
   }
 }
@@ -55,7 +60,7 @@ const save = d => {
       db = d;
       return true;
     } catch (e) {
-      console.error('Speichern fehlgeschlagen:', e.message);
+      console.error('saving failed:', e.message);
       return false;
     }
   },
@@ -71,7 +76,10 @@ const push = t => {
 let key = randomBytes(32),
   day = 0,
   who = new Map(),
-  recent = [];
+  recent = [],
+  born = [];
+const hash16 = v => createHmac('sha256', key).update(v).digest('base64url').slice(0, 16);
+// [the visitor: an IPv4 address or an IPv6 /64, the network around it: /24 or /48]
 const visitor = q => {
   const d = Math.floor(Date.now() / 864e5);
   if (d !== day) {
@@ -81,16 +89,18 @@ const visitor = q => {
   }
   let ip = String(q.headers['x-real-ip'] || q.socket.remoteAddress || '');
   if (ip.startsWith('::ffff:')) ip = ip.slice(7);
-  else if (ip.includes(':')) {
+  let part = ip.split('.').slice(0, 3);
+  if (ip.includes(':')) {
     const [a, b] = ip.split('::'),
       l = a ? a.split(':') : [],
       r = b ? b.split(':') : [];
-    ip = [...l, ...Array(b === undefined ? 0 : Math.max(0, 8 - l.length - r.length)).fill('0'), ...r]
+    part = [...l, ...Array(b === undefined ? 0 : Math.max(0, 8 - l.length - r.length)).fill('0'), ...r]
       .slice(0, 4)
-      .map(x => parseInt(x, 16) || 0)
-      .join(':');
+      .map(x => parseInt(x, 16) || 0);
+    ip = part.join(':');
+    part.pop();
   }
-  return createHmac('sha256', key).update(ip).digest('base64url').slice(0, 16);
+  return [hash16(ip), hash16('net ' + part.join(':'))];
 };
 const prune = () => {
   const t = Date.now() - LIFE,
@@ -100,7 +110,7 @@ const prune = () => {
 setInterval(prune, 36e5);
 setInterval(() => push(': \n\n'), 25e3);
 prune();
-http
+const server = http
   .createServer((q, r) => {
     const o = q.headers.origin,
       okO = !o || ORIGINS.includes(o),
@@ -116,7 +126,7 @@ http
     }
     if (q.method === 'GET' && u === '/api/lights') return end(200, state());
     if (q.method === 'GET' && u === '/api/stream') {
-      const v = visitor(q);
+      const [v] = visitor(q);
       if (streams.size >= 300 || [...streams.values()].filter(x => x === v).length >= 6) return end(503);
       r.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no', ...cors });
       r.write(`retry: 8000\nevent: all\ndata: ${state()}\n\n`);
@@ -125,19 +135,22 @@ http
     }
     if (q.method !== 'POST' || u !== '/api/lights') return end(404);
     if (!o || !okO || !/^application\/json/.test(q.headers['content-type'] || '')) return end(403);
-    let b = '';
+    const parts = [];
+    let size = 0;
+    q.on('error', () => {});
     q.on('data', d => {
-      b += d;
-      if (b.length > 160) {
+      size += d.length;
+      if (size <= 160) parts.push(d);
+      else if (!r.writableEnded) {
+        r.setHeader('connection', 'close');
         end(413);
-        q.destroy();
       }
     });
     q.on('end', () => {
       if (r.writableEnded) return;
       let a;
       try {
-        a = JSON.parse(b);
+        a = JSON.parse(Buffer.concat(parts).toString());
       } catch {
         return end(400);
       }
@@ -152,19 +165,31 @@ http
       )
         return end(400);
       const t = Date.now(),
-        v = visitor(q),
-        w = who.get(v) || { n: 0, m: 0, t: 0 },
+        [v, net] = visitor(q),
+        w = who.get(v) || { n: 0, m: 0, t: 0, min: [] },
+        g = who.get(net) || { n: 0 },
         h = createHash('sha256').update(k).digest('base64url').slice(0, 22),
         old = db.list.find(l => l[4] === h);
       recent = recent.filter(x => x > t - 6e4);
-      if (t - w.t < GAP || recent.length >= GLOBAL || (old ? w.m >= MOVES : w.n >= NEW)) return end(429);
+      born = born.filter(x => x > t - 36e5);
+      w.min = w.min.filter(x => x > t - 6e4);
+      if (t - w.t < GAP || w.min.length >= MINUTE || recent.length >= GLOBAL) return end(429);
+      if (old ? w.m >= MOVES : w.n >= NEW || g.n >= WIDE || born.length >= (db.list.length >= MAX ? PUSH : FRESH))
+        return end(429);
       if (!allowed(...at)) return end(422);
       if (db.list.some(l => l !== old && near(l, at))) return end(409);
-      const l = [...at, t, h],
+      const l = [...at.map(x => x + 0), t, h],
         next = [...db.list.filter(x => x !== old), l],
         gone = next.length > MAX ? [next.shift()] : [];
       if (!save({ v: 2, total: db.total + (old ? 0 : 1), list: next })) return end(503);
-      old ? w.m++ : w.n++;
+      if (old) w.m++;
+      else {
+        w.n++;
+        g.n++;
+        born.push(t);
+        who.set(net, g);
+      }
+      w.min.push(t);
       w.t = t;
       who.set(v, w);
       recent.push(t);
@@ -173,3 +198,6 @@ http
     });
   })
   .listen(PORT, '127.0.0.1', () => console.log('lights on', PORT));
+// Nobody gets to hold a half-sent request open
+server.headersTimeout = 8000;
+server.requestTimeout = 10000;

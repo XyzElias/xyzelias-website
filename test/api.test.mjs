@@ -4,12 +4,12 @@ import { mkdtempSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { allowed, snap } from '../src/world.js';
 const F = mkdtempSync(tmpdir() + '/li-') + '/l.json',
-  P = 8743,
+  P = +process.env.TEST_PORT || 8743,
   U = `http://127.0.0.1:${P}/api`,
   O = 'http://ok.test',
-  start = async () => {
+  start = async (more = {}) => {
     const c = spawn('node', ['server/dist/lights.mjs'], {
-      env: { ...process.env, PORT: P, FILE: F, ORIGINS: O, GAP: 60, MAX: 6 },
+      env: { ...process.env, PORT: P, FILE: F, ORIGINS: O, GAP: 60, MAX: 6, PUSH: 40, ...more },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     await new Promise(r => c.stdout.once('data', r));
@@ -71,7 +71,7 @@ try {
   let n = 0;
   for (let i = 0; i < 60; i++) if ((await post(free[(17 + i) % free.length], 'z' + i, `7.7.${i}.1`)) === 201) n++;
   s = await get();
-  ok('flood is capped', n <= 37);
+  ok('flood is capped', n <= 36 && n > 5);
   ok('at most 6 in the world, rest are stars', s.list.length === 6 && s.total === n + 4);
   await wait(100);
   ok('stream reports everything', (got.match(/event: change/g) || []).length === n + 5 && /event: all/.test(got));
@@ -88,6 +88,79 @@ try {
   const z = await get();
   ok('survives a restart', z.list.length === 6 && z.total === s.total);
   ok('snapping finds a spot', allowed(...snap(0, -157, 113, () => false)));
+  // Trying to break it
+  c.kill();
+  await wait(200);
+  c = await start({ GAP: 0, MINUTE: 5, FRESH: 1000, MAX: 40, GLOBAL: 1000 });
+  const before = JSON.stringify(await get()),
+    k = '","key":"' + K('q') + '"}';
+  const bad = [
+    '{"at":[1e308,1,1],"key":"' + K('q') + '"}',
+    '{"at":[0,1.5,218],"key":"' + K('q') + '"}',
+    '{"at":[-1,0,218],"key":"' + K('q') + '"}',
+    '{"at":[99,0,0],"key":"' + K('q') + '"}',
+    '{"at":[0,-314],"key":"' + K('q') + '"}',
+    '{"at":{"length":3,"0":0},"key":"' + K('q') + '"}',
+    '{"at":[0,[1],218],"key":"' + K('q') + '"}',
+    '{"at":["<img src=x onerror=alert(1)>",0,0' + k,
+    '{"at":[0,0,0],"key":"../../../../etc/passwd"}',
+    '{"at":[0,0,0],"key":{"$ne":null}}',
+    '{"__proto__":{"at":[0,0,0]}}',
+    '[]',
+    '"x"',
+    '',
+    '{'.repeat(150),
+    '\u0000\uffff',
+  ];
+  const codes = await Promise.all(bad.map((b, i) => raw(b, `5.5.${i}.1`)));
+  ok(
+    'garbage is refused: ' + codes.join(' '),
+    codes.every(x => x === 400 || x === 422),
+  );
+  ok(
+    'too long 413',
+    (await raw('x'.repeat(161), '5.6.1.1')) === 413 && (await raw('ä'.repeat(5000), '5.6.2.1').catch(() => 413)) === 413,
+  );
+  ok(
+    'other methods 404',
+    (await Promise.all(['PUT', 'DELETE', 'PATCH'].map(m => fetch(U + '/lights', { method: m }).then(r => r.status)))).every(
+      x => x === 404,
+    ),
+  );
+  ok(
+    'without origin 403',
+    (await fetch(U + '/lights', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(
+      r => r.status,
+    )) === 403,
+  );
+  ok('nothing changed by any of it', JSON.stringify(await get()) === before);
+  const id = z.list[5][4],
+    steal = await raw(JSON.stringify({ at: free[2], key: (id + 'x'.repeat(24)).slice(0, 24) }), '6.6.6.6');
+  ok('the public id does not move a light', (await get()).list.some(l => l[4] === id && l[1] === z.list[5][1]) && steal !== 500);
+  const spots = [];
+  for (let X = -398; X < 60; X += 5) if (allowed(0, X, 206)) spots.push([0, X, 206]);
+  const race = await Promise.all(Array.from({ length: 12 }, (_, i) => post(spots[0], 'race' + i, `8.${i}.1.1`)));
+  ok(
+    'twelve at once on one spot, one wins',
+    race.filter(x => x === 201).length === 1 && race.filter(x => x === 409).length === 11,
+  );
+  const one = [];
+  for (let i = 0; i < 9; i++) one.push(await post(spots[2 + (i % 2)], 'busy', '4.4.4.4'));
+  ok('one visitor is slowed down', one.filter(x => x === 201).length === 5);
+  ok('everybody else is not', (await post(spots[6], 'other', '4.9.4.4')) === 201);
+  let nets = 0;
+  for (let i = 0; i < 20; i++) if ((await post(spots[8 + i], 'net' + i, `2001:db9:7:${i}::1`)) === 201) nets++;
+  ok('changing addresses inside one network stops at 6', nets === 6);
+  c.kill();
+  await wait(200);
+  c = await start({ GAP: 0, PUSH: 3 });
+  const old = await get();
+  let more = 0;
+  for (let i = 0; i < 15; i++) if ((await post(spots[30 + i], 'wash' + i, `3.${i}.1.1`)) === 201) more++;
+  ok(
+    'a flood from everywhere cannot wash the lights away',
+    more === 3 && (await get()).list.filter(l => old.list.some(o => o[4] === l[4])).length === old.list.length - 3,
+  );
 } finally {
   c.kill();
 }

@@ -31,11 +31,16 @@ export const depthFS = 'void main(){gl_FragColor=vec4(1.);}';
 export const boxFS =
   COMMON +
   /* glsl */ `
-uniform sampler2DShadow uSh; uniform mat4 uShM; uniform vec3 uKey; uniform float uTx,uRecv; varying vec3 vN,vW,vC,vQ,vS,vF; varying vec4 vA; varying float vE;
-float shade(vec3 N,float nl){
-  vec4 q=uShM*vec4(vW+N*.07,1.);vec3 c=q.xyz*.5+.5;vec2 e=abs(q.xy);float f=smoothstep(1.,.85,max(e.x,e.y));if(f<=0.||nl<=0.||uRecv<.5)return 1.;c.z-=.0008;
-  float s=texture(uSh,c+vec3(-.7,-.3,0)*uTx)+texture(uSh,c+vec3(.7,.3,0)*uTx)+texture(uSh,c+vec3(-.3,.7,0)*uTx)+texture(uSh,c+vec3(.3,-.7,0)*uTx);return mix(1.,s*.25,f);
+uniform sampler2DShadow uSh,uSd; uniform mat4 uShM,uSdM; uniform float uDx; uniform vec4 uDy; uniform vec3 uKey; uniform float uTx,uRecv; varying vec3 vN,vW,vC,vQ,vS,vF; varying vec4 vA; varying float vE;
+float tap(sampler2DShadow m,mat4 M,float x,vec3 N){
+  vec4 q=M*vec4(vW+N*.07,1.);vec3 c=q.xyz*.5+.5;vec2 e=abs(q.xy);float f=smoothstep(1.,.85,max(e.x,e.y));if(f<=0.)return 1.;c.z-=.0008;
+  float s=texture(m,c+vec3(-.7,-.3,0)*x)+texture(m,c+vec3(.7,.3,0)*x)+texture(m,c+vec3(-.3,.7,0)*x)+texture(m,c+vec3(.3,-.7,0)*x);return mix(1.,s*.25,f);
 }
+float tap2(vec3 N){
+  vec3 c=(uSdM*vec4(vW+N*.07,1.)).xyz*.5+.5;if(any(lessThan(c.xy,vec2(0.)))||any(greaterThan(c.xy,vec2(1.))))return 1.;c.z-=.0008;
+  return .5*(texture(uSd,c+vec3(-.6,-.3,0)*uDx)+texture(uSd,c+vec3(.6,.3,0)*uDx));
+}
+float shade(vec3 N,float nl){if(nl<=0.||uRecv<.5)return 1.;float s=tap(uSh,uShM,uTx,N);if(s<.01)return s;vec2 q=(uSdM*vec4(vW,1.)).xy;return any(lessThan(q,uDy.xy))||any(greaterThan(q,uDy.zw))?s:min(s,tap2(N));}
 void main(){
   vec3 N=normalize(vN),a=abs(vF),Q=vQ+vec3(0,.5,0); float far=length(vW-cameraPosition);
   // A soft, bright bevel instead of textures
@@ -59,7 +64,7 @@ void main(){
   if(uNight>.02){
     vec2 g=q*30.,i=floor(g),f=fract(g)-.5;float k=h1(i);vec2 o=(vec2(h1(i+3.1),h1(i+7.7))-.5)*.7;float s=step(.80,k)*smoothstep(.055+.06*(k-.8)*4.,.02,length(f-o));c+=s*vec3(.80,.86,1.)*uNight*(.55+.3*sin(uTime*(.5+k*2.)+k*90.))*smoothstep(-.02,.22,d.y);
     if(uAur>.01){float a=0.;for(int n=0;n<2;n++){float fk=float(n),x=q.x*1.3+fk*1.9,y=q.y-(.20+.17*fk+.09*sin(x*1.9+uTime*.10+fk)+.05*sin(x*4.3-uTime*.07));a+=smoothstep(-.03,.05,y)*exp(-max(y,0.)*(4.2+2.*fk))*(.6+.4*vn(vec2(x*5.+uTime*.10,fk*9.)))*(1.-.35*fk);}c+=a*uAur*mix(vec3(.10,.60,.54),vec3(.36,.30,.62),clamp(q.y*1.2,0.,1.))*.5;}
-    vec2 m=(q-vec2(-.46,.44))/.055;float mr=length(m),mp=fwidth(mr);c=mix(c,vec3(.93,.93,1.),(1.-smoothstep(1.-mp,1.+mp,mr))*uNight);c+=vec3(.10,.11,.18)*exp(-mr*.8)*uNight*step(1.,mr);
+    vec2 m=(q-vec2(uDisc.x>.01?.10:-.46,.33))/.055;float mr=length(m),mp=fwidth(mr);c=mix(c,vec3(.93,.93,1.),(1.-smoothstep(1.-mp,1.+mp,mr))*uNight);c+=vec3(.10,.11,.18)*exp(-mr*.8)*uNight*step(1.,mr);
   }
   gl_FragColor=vec4(c+(h1(gl_FragCoord.xy)-.5)/190.,1.);
 }`;
