@@ -419,18 +419,15 @@ async function boot() {
   }
   // One upright sheet, optionally a strip of it that reaches a little beyond the drawing
   function sheet(f, w, [u0, u1, v0, v1] = [0, 1, 0, 1]) {
-    const g = new THREE.PlaneGeometry(1, 1, 48, 1),
+    const g = new THREE.PlaneGeometry(1, 1, 1, 40), // rows, because laid on the ground the heights are no longer even
       P = g.attributes.position,
-      T = g.attributes.uv,
-      up = new Float32Array(P.count); // height above the spot where this column touches the ground
+      T = g.attributes.uv;
     for (let i = 0; i < P.count; i++) {
       const u = mix(u0, u1, T.getX(i)),
         v = mix(v0, v1, T.getY(i));
       T.setXY(i, u, v);
       P.setXYZ(i, (u - 0.5) * w, v * f.h, 0);
-      up[i] = (v - (f.seat ? 0 : foot(f, u))) * f.h;
     }
-    g.setAttribute('up', new THREE.BufferAttribute(up, 1));
     g.computeBoundingSphere();
     return g;
   }
@@ -499,12 +496,13 @@ async function boot() {
     );
     cast.renderOrder = 2;
     cast.userData.at = cast.position.toArray();
-    // Where something rests on the ground no light gets in: a soft dark seam right along the lower outline
+    // Where something rests on the ground no light gets in: a soft dark seam along the lower outline when lying, an even
+    // pool under the seat when sitting. Standing needs neither, there the shadow already meets the soles.
     const seam = add(
       f.flat ? sheet(f, w, [-0.12, 1.12, -0.1, 0.3]) : geo,
       new THREE.ShaderMaterial({
         ...multiply,
-        defines: { ...(f.seat && { SEAT: 1 }), UP: f.flat ? 'up' : 'position.y' },
+        defines: f.seat ? { SEAT: 1 } : {},
         uniforms: {
           m: { value: t },
           a: { value: 0 },
@@ -516,13 +514,16 @@ async function boot() {
           uNight: U.uNight,
         },
         vertexShader:
-          'varying vec2 vU,vP;varying float vH;attribute float up;uniform float uF;void main(){vU=uv;vH=UP;vec4 w=modelMatrix*vec4(position,1.);float H=max(cameraPosition.y-uF,.02),k=H/max(H*.25,cameraPosition.y-w.y);w.xyz=cameraPosition+(w.xyz-cameraPosition)*k;vP=w.xz;gl_Position=projectionMatrix*viewMatrix*w;}',
-        fragmentShader: `varying vec2 vU,vP;varying float vH;uniform sampler2D m;uniform float a,uA,uH,uR,uNight;uniform vec4 uE;float A(vec2 p,float b){return texture2D(m,p,b).a*step(0.,p.x)*step(p.x,1.)*step(0.,p.y);}void main(){float h=vH/uH;if(h>uR+.05)discard;${CLIP}float s=0.;for(int i=0;i<16;i++){float k=float(i)+.5,q=sqrt(k/16.),g=k*2.39996;s+=A(vU+vec2(cos(g)*.018/uA,sin(g)*.015+.011)*q,1.);}s=smoothstep(0.,.75,s/16.);
+          'varying vec2 vU,vP;varying float vH;uniform float uF;void main(){vU=uv;vH=position.y;vec4 w=modelMatrix*vec4(position,1.);float H=max(cameraPosition.y-uF,.02),k=H/max(H*.25,cameraPosition.y-w.y);w.xyz=cameraPosition+(w.xyz-cameraPosition)*k;vP=w.xz;gl_Position=projectionMatrix*viewMatrix*w;}',
+        fragmentShader: `varying vec2 vU,vP;varying float vH;uniform sampler2D m;uniform float a,uA,uH,uR,uNight;uniform vec4 uE;void main(){float h=vH/uH;if(h>uR+.05)discard;${CLIP}float s=0.;
 #ifdef SEAT
-// Sitting, the whole body shuts out the light: a wide soft pool under seat, legs and tail
-float o=0.;for(int i=0;i<32;i++){float k=float(i)+.5,q=sqrt(k/32.),g=k*2.39996;o+=A(vU+vec2(cos(g)*.07/uA,sin(g)*.055+.045)*q,3.);}s=max(s,.95*smoothstep(.02,.7,o/32.)*(1.-smoothstep(.72,.95,vU.x)*smoothstep(.03,.08,h)));
+s=(1.-smoothstep(.6,1.,length((vU-vec2(.46,.1))/vec2(.2,.1))))*smoothstep(.042,.062,vU.y);
+#define DEEP .92
+#else
+for(int i=0;i<16;i++){float k=float(i)+.5,q=sqrt(k/16.),g=k*2.39996;s+=texture2D(m,vU+vec2(cos(g)*.018/uA,sin(g)*.015+.011)*q,1.).a;}s=smoothstep(0.,.75,s/16.)*(1.-smoothstep(uR,uR+.05,h));
+#define DEEP .66
 #endif
-s*=1.-smoothstep(uR,uR+.05,h);gl_FragColor=vec4(mix(vec3(1.),${TONE}*.66,a*s),1.);}`,
+gl_FragColor=vec4(mix(vec3(1.),${TONE}*DEEP,a*s),1.);}`,
       }),
       f.x,
       f.y,
@@ -535,7 +536,8 @@ s*=1.-smoothstep(uR,uR+.05,h);gl_FragColor=vec4(mix(vec3(1.),${TONE}*.66,a*s),1.
   function ground(s) {
     const { f, cast, seam } = s,
       H = cam.position.y - f.y;
-    cast.visible = seam.visible = s.visible && H > 0.02 && cam.position.z > f.z + 1;
+    cast.visible = s.visible && H > 0.02 && cam.position.z > f.z + 1;
+    seam.visible = cast.visible && (!f.flat || !!f.seat);
     cast.material.uniforms.a.value = s.fade;
     seam.material.uniforms.a.value = s.fade * ss(0.02, 0.4, H);
     if (f.flat) {
