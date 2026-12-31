@@ -143,9 +143,11 @@ async function boot() {
     lcol = Array.from({ length: 8 }, () => new THREE.Vector3(1, 0.62, 0.3));
   // Characters are drawn with depth, so a paw further back sits higher in the picture. base lists where the drawing
   // meets the ground (fraction of width, fraction of height), at is the camera's distance and height it was placed for,
-  // rest is how far up the drawing still lies on the ground.
+  // rest is how far up the drawing still lies on the ground. flat keeps the drawing in one piece where the camera passes
+  // sideways; its shadow then follows the drawing instead.
   const FIG = {
     wave: {
+      flat: true,
       body: 0.02,
       h: 2.5,
       x: -160 + OFF,
@@ -161,6 +163,8 @@ async function boot() {
       ],
     },
     laptop: {
+      flat: true,
+      seat: 1,
       body: 0.03,
       h: 1.85,
       x: -80 + OFF,
@@ -181,6 +185,7 @@ async function boot() {
       ],
     },
     cool: {
+      flat: true,
       body: 0.02,
       h: 2.5,
       x: OFF,
@@ -385,6 +390,13 @@ async function boot() {
     CLIP = 'if(vP.x<uE.x||vP.x>uE.y||vP.y<uE.z||vP.y>uE.w)discard;';
   // Every column of the drawing is pushed back to the point where it really touches the ground. Seen from the station it
   // looks exactly as drawn, but paws, tail and body all stand on the floor, from any height, and cast their shadow from there.
+  function foot(f, u) {
+    let n = 1;
+    while (n < f.base.length - 1 && f.base[n][0] < u) n++;
+    const [a, A] = f.base[n - 1],
+      [b, B] = f.base[n];
+    return mix(A, B, clamp((u - a) / (b - a)));
+  }
   function stand(f, w) {
     const nx = 64,
       ny = 20,
@@ -395,17 +407,30 @@ async function boot() {
     for (let i = 0; i < P.count; i++) {
       const u = T.getX(i),
         v = T.getY(i);
-      let n = 1;
-      while (n < f.base.length - 1 && f.base[n][0] < u) n++;
-      const [a, A] = f.base[n - 1],
-        [b, B] = f.base[n],
-        lo = mix(A, B, clamp((u - a) / (b - a))) * f.h,
-        // legs start at different depths but share one body
+      const lo = foot(f, u) * f.h,
+        // for the shadow: legs start at different depths but share one body
         k = H / (H - (f.body === undefined ? lo : mix(lo, f.body * f.h, ss(0.02, 0.34, v)))),
         // the camera stands to the left of the character, so columns move along its line of sight
         cx = 0.5 - OFF;
       P.setXYZ(i, cx + ((u - 0.5) * w - cx) * k, H + (v * f.h - H) * k, D * (1 - k));
     }
+    g.computeBoundingSphere();
+    return g;
+  }
+  // One upright sheet, optionally a strip of it that reaches a little beyond the drawing
+  function sheet(f, w, [u0, u1, v0, v1] = [0, 1, 0, 1]) {
+    const g = new THREE.PlaneGeometry(1, 1, 48, 1),
+      P = g.attributes.position,
+      T = g.attributes.uv,
+      up = new Float32Array(P.count); // height above the spot where this column touches the ground
+    for (let i = 0; i < P.count; i++) {
+      const u = mix(u0, u1, T.getX(i)),
+        v = mix(v0, v1, T.getY(i));
+      T.setXY(i, u, v);
+      P.setXYZ(i, (u - 0.5) * w, v * f.h, 0);
+      up[i] = (v - (f.seat ? 0 : foot(f, u))) * f.h;
+    }
+    g.setAttribute('up', new THREE.BufferAttribute(up, 1));
     g.computeBoundingSphere();
     return g;
   }
@@ -420,7 +445,7 @@ async function boot() {
     t.minFilter = THREE.LinearMipmapLinearFilter;
     t.anisotropy = 4;
     const body = add(
-      geo,
+      f.flat ? sheet(f, w) : geo,
       new THREE.ShaderMaterial({
         transparent: true,
         premultipliedAlpha: true,
@@ -463,20 +488,23 @@ async function boot() {
       new THREE.PlaneGeometry(box[2] - box[0], box[3] - box[1]).rotateX(-Math.PI / 2),
       new THREE.ShaderMaterial({
         ...multiply,
-        uniforms: { m: { value: shade }, a: { value: 0 }, uNight: U.uNight },
-        vertexShader: SH.plainVS,
-        fragmentShader: `varying vec2 vU;uniform sampler2D m;uniform float a,uNight;void main(){gl_FragColor=vec4(mix(vec3(1.),${TONE},a*texture2D(m,vec2(vU.x,1.-vU.y)).r),1.);}`,
+        uniforms: { m: { value: shade }, a: { value: 0 }, uE, uNight: U.uNight },
+        vertexShader:
+          'varying vec2 vU,vP;void main(){vU=uv;vec4 w=modelMatrix*vec4(position,1.);vP=w.xz;gl_Position=projectionMatrix*viewMatrix*w;}',
+        fragmentShader: `varying vec2 vU,vP;uniform sampler2D m;uniform vec4 uE;uniform float a,uNight;void main(){${CLIP}gl_FragColor=vec4(mix(vec3(1.),${TONE},a*texture2D(m,vec2(vU.x,1.-vU.y)).r),1.);}`,
       }),
       (box[0] + box[2]) / 2,
       f.y + 0.012,
       (box[1] + box[3]) / 2,
     );
     cast.renderOrder = 2;
+    cast.userData.at = cast.position.toArray();
     // Where something rests on the ground no light gets in: a soft dark seam right along the lower outline
     const seam = add(
-      geo,
+      f.flat ? sheet(f, w, [-0.12, 1.12, -0.1, 0.3]) : geo,
       new THREE.ShaderMaterial({
         ...multiply,
+        defines: { ...(f.seat && { SEAT: 1 }), UP: f.flat ? 'up' : 'position.y' },
         uniforms: {
           m: { value: t },
           a: { value: 0 },
@@ -488,8 +516,13 @@ async function boot() {
           uNight: U.uNight,
         },
         vertexShader:
-          'varying vec2 vU,vP;varying float vH;uniform float uF;void main(){vU=uv;vH=position.y;vec4 w=modelMatrix*vec4(position,1.);float H=max(cameraPosition.y-uF,.02),k=H/max(H*.25,cameraPosition.y-w.y);w.xyz=cameraPosition+(w.xyz-cameraPosition)*k;vP=w.xz;gl_Position=projectionMatrix*viewMatrix*w;}',
-        fragmentShader: `varying vec2 vU,vP;varying float vH;uniform sampler2D m;uniform float a,uA,uH,uR,uNight;uniform vec4 uE;void main(){float h=vH/uH;if(h>uR+.05)discard;${CLIP}float s=0.;for(int i=0;i<16;i++){float k=float(i)+.5,q=sqrt(k/16.),g=k*2.39996;s+=texture2D(m,vU+vec2(cos(g)*.018/uA,sin(g)*.015+.011)*q,1.).a;}s=s/16.*(1.-smoothstep(uR,uR+.05,h));gl_FragColor=vec4(mix(vec3(1.),${TONE}*.66,a*smoothstep(0.,.75,s)),1.);}`,
+          'varying vec2 vU,vP;varying float vH;attribute float up;uniform float uF;void main(){vU=uv;vH=UP;vec4 w=modelMatrix*vec4(position,1.);float H=max(cameraPosition.y-uF,.02),k=H/max(H*.25,cameraPosition.y-w.y);w.xyz=cameraPosition+(w.xyz-cameraPosition)*k;vP=w.xz;gl_Position=projectionMatrix*viewMatrix*w;}',
+        fragmentShader: `varying vec2 vU,vP;varying float vH;uniform sampler2D m;uniform float a,uA,uH,uR,uNight;uniform vec4 uE;float A(vec2 p,float b){return texture2D(m,p,b).a*step(0.,p.x)*step(p.x,1.)*step(0.,p.y);}void main(){float h=vH/uH;if(h>uR+.05)discard;${CLIP}float s=0.;for(int i=0;i<16;i++){float k=float(i)+.5,q=sqrt(k/16.),g=k*2.39996;s+=A(vU+vec2(cos(g)*.018/uA,sin(g)*.015+.011)*q,1.);}s=smoothstep(0.,.75,s/16.);
+#ifdef SEAT
+// Sitting, the whole body shuts out the light: a wide soft pool under seat, legs and tail
+float o=0.;for(int i=0;i<32;i++){float k=float(i)+.5,q=sqrt(k/32.),g=k*2.39996;o+=A(vU+vec2(cos(g)*.07/uA,sin(g)*.055+.045)*q,3.);}s=max(s,.95*smoothstep(.02,.7,o/32.)*(1.-smoothstep(.72,.95,vU.x)*smoothstep(.03,.08,h)));
+#endif
+s*=1.-smoothstep(uR,uR+.05,h);gl_FragColor=vec4(mix(vec3(1.),${TONE}*.66,a*s),1.);}`,
       }),
       f.x,
       f.y,
@@ -505,6 +538,16 @@ async function boot() {
     cast.visible = seam.visible = s.visible && H > 0.02 && cam.position.z > f.z + 1;
     cast.material.uniforms.a.value = s.fade;
     seam.material.uniforms.a.value = s.fade * ss(0.02, 0.4, H);
+    if (f.flat) {
+      // Lay the shadow so that every point of it stays right under the same point of the drawing
+      const D = f.at[0],
+        k = (cam.position.z - f.z) / D,
+        q = (cam.position.x - (f.x + 0.5 - OFF)) / D,
+        [x, , z] = cast.userData.at;
+      cast.matrixAutoUpdate = false;
+      cast.matrix.set(1, 0, q, x + q * (z - f.z), 0, 1, 0, cast.position.y, 0, 0, k, f.z + k * (z - f.z), 0, 0, 0, 1);
+      cast.matrixWorldNeedsUpdate = true;
+    }
   }
   const fa = new THREE.Vector3(),
     fb = new THREE.Vector3();
@@ -789,11 +832,13 @@ async function boot() {
     }
   })();
   const lampM = put([], scene, true, 110),
-    say = t => {
+    subline = t => Object.assign(document.createElement('small'), { textContent: t }),
+    say = (t, more) => {
       note.textContent = t;
+      if (more) note.append(subline(more));
       note.classList.add('on');
       clearTimeout(noteT);
-      noteT = setTimeout(() => note.classList.remove('on'), 4200);
+      noteT = setTimeout(() => note.classList.remove('on'), more ? 7500 : 4200);
     };
   const age = t => {
       const m = (Date.now() - t) / 6e4;
@@ -809,7 +854,16 @@ async function boot() {
                 ? 'yesterday'
                 : `${Math.floor(m / 1440)} days ago`;
     },
-    who = l => (l.at[4] === ME ? 'Your light' : `A visitor, ${age(l.at[3])}`);
+    // [what this is, what it is for]
+    who = l =>
+      l.at[4] === ME
+        ? ['Your light', 'Everyone who visits can see it. Within two weeks it rises and becomes a star in the night sky.']
+        : [
+            `A visitor left this light ${age(l.at[3])}`,
+            lamps.has(ME)
+              ? 'Within two weeks it rises and becomes a star in the night sky, just like yours.'
+              : `${fine.matches ? 'Click' : 'Tap'} the ground to leave your own. Within two weeks it becomes a star in the night sky.`,
+          ];
   function bin(q) {
     scene.remove(q.g);
     q.g.material.dispose();
@@ -1035,7 +1089,7 @@ async function boot() {
     say(
       lamps.has(ME)
         ? `${fine.matches ? 'Click' : 'Tap'} anywhere on the ground to move your light`
-        : `${fine.matches ? 'Click' : 'Tap'} the ground to leave a light. Later it becomes a star in the night sky`,
+        : `${fine.matches ? 'Click' : 'Tap'} the ground to leave a light. Everyone can see it, and within two weeks it becomes a star`,
     ),
   );
 
@@ -1319,7 +1373,7 @@ async function boot() {
     const ty = toyAt(v);
     if (ty) return play(ty);
     const l = lampAt(...v);
-    if (l && l.at[4] !== ME) return say(who(l));
+    if (l && l.at[4] !== ME) return say(...who(l));
     const h = pick(...v);
     if (h?.thing) {
       ripple(h.x, h.y, h.z, h.s);
@@ -1447,6 +1501,13 @@ async function boot() {
   if (['localhost', '127.0.0.1'].includes(location.hostname))
     window.__dbg = {
       p: () => p,
+      figure: n => sprites[n].px,
+      jump: q => (p = q),
+      lampXY: () =>
+        [...lamps.values()].map(q => {
+          const v = new THREE.Vector3(q.p[0], q.p[1] + 0.6, q.p[2]).project(cam);
+          return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * stage.clientHeight, q.at[4] === ME];
+        }),
       tryFireworks(n) {
         window.__bursts = [];
         for (let i = 0; i < n; i++) shoot(p > 0.97 ? finale : i % 2 ? upThere : inView(0.5, 20, 3, 10, -22));
@@ -1957,6 +2018,8 @@ async function boot() {
   onSize = slide;
   slide();
   document.fonts.ready.then(slide);
+  let tipW = 0,
+    tipH = 0;
   function frame(ms) {
     requestAnimationFrame(frame);
     if (document.hidden || !root.classList.contains('live')) {
@@ -2138,8 +2201,14 @@ async function boot() {
     uPtr.w += (hov - uPtr.w) * (1 - Math.exp(-dt * 6));
     tip.classList.toggle('on', !!tipL);
     if (tipL) {
-      tip.textContent = who(tipL);
-      tip.style.transform = `translate(${Math.round(clamp(mouse.px, 90, innerWidth - 90))}px,${Math.round(mouse.py - 18)}px) translate(-50%,-100%)`;
+      const [a, b] = who(tipL);
+      if (tip.dataset.t !== a + b) {
+        tip.dataset.t = a + b;
+        tip.replaceChildren(a, subline(b));
+        tipW = tip.offsetWidth / 2 + 12;
+        tipH = tip.offsetHeight + 12;
+      }
+      tip.style.transform = `translate(${Math.round(clamp(mouse.px, tipW, innerWidth - tipW))}px,${Math.round(Math.max(tipH, mouse.py - 18))}px) translate(-50%,-100%)`;
     }
     if (bubFor && T < bubT && bubFor.visible) {
       const [ax, ay, h] = bubFor.px,
