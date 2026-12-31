@@ -18,6 +18,10 @@ import {
   HOUSES,
   TREES,
   ISLE_TREES,
+  I0,
+  I1,
+  J0,
+  J1,
 } from './world.js';
 import * as W from './scene.js';
 import { music, SHAPES, screens } from './extras.js';
@@ -288,8 +292,11 @@ async function boot() {
   for (const l of W.ground()) put(l, scene, true, undefined, true);
   const pr = W.props();
   put(pr);
-  ISLES.forEach((_, n) => put(W.isle(n)));
-  put(W.air(), scene, false);
+  const isles = ISLES.map((_, n) => W.isle(n));
+  for (const l of isles) put(l);
+  const [mx, my, mz] = pr.mill,
+    inTheWay = [...pr, ...isles.flat(), { x: mx, y: my + 7.5, z: mz, w: 15, h: 15, d: 1.4 }]; // the last one is where the sails turn
+  put(W.air(inTheWay), scene, false);
   progress(0.4);
   const mill = new THREE.Group();
   put(W.sails(), mill);
@@ -316,7 +323,7 @@ async function boot() {
     cubeG.userData.reach = e === 'end' ? 4.4 : 14;
     if (e === 'burst') {
       ripple(OFF + 2, -37, 108, 1);
-      burst(new THREE.Vector3(c.x, c.y, c.z - 2), 0, 2);
+      burst(new THREE.Vector3(c.x, c.y, c.z - 2), 0, 2, true);
     } else if (e === 'spell')
       for (let i = 0; i < 9; i++)
         setTimeout(
@@ -331,7 +338,7 @@ async function boot() {
     else {
       say(solvedText);
       peek('gg');
-      if (!still.matches) burst(new THREE.Vector3(c.x, c.y, c.z - 3), 0, 2.2);
+      if (!still.matches) burst(new THREE.Vector3(c.x, c.y, c.z - 3), 0, 2.2, true);
     }
   }
   // The cube puts itself together when you arrive
@@ -1317,7 +1324,7 @@ async function boot() {
     if (h?.thing) {
       ripple(h.x, h.y, h.z, h.s);
       if (T0.tree === 'fir') {
-        burst(new THREE.Vector3(h.x, h.thing.b.max.y - 2, h.z + 2.5), 2, 0.8);
+        burst(new THREE.Vector3(h.x, h.thing.b.max.y + 3, h.z + 1), 2, 0.8);
       }
       return;
     }
@@ -1330,8 +1337,12 @@ async function boot() {
           Math.hypot(((V.x + 1) / 2) * innerWidth - e.clientX, ((1 - V.y) / 2) * stage.clientHeight - e.clientY),
         );
       }
-    } else if (U.uNight.value > 0.3 && !(cubeG.visible && cube.around(aim(v))))
-      burst(cam.position.clone().addScaledVector(dir(...v), 26));
+    } else if (U.uNight.value > 0.3 && !(cubeG.visible && cube.around(aim(v)))) {
+      // under the pointer, just nearer or further away if something stands there
+      const d = dir(...v).clone(),
+        at = [26, 22, 30, 18, 34, 14, 38, 11].map(q => cam.position.clone().addScaledVector(d, q));
+      burst(at.find(q => clear(q)) || at[0]);
+    }
   });
 
   // Fireworks
@@ -1351,7 +1362,35 @@ async function boot() {
   let fwN = 0,
     party = 0,
     partyN = 0;
-  const burst = (pos, shape, k = 1) => {
+  // They only go off in free air: never inside a house, a tree, an island or the sails of the mill
+  const clear = (v, k = 1) => {
+    const r = 3.3 * k,
+      lo = v.y - r - 2.2 * k, // the sparks sink a little
+      hi = v.y + r;
+    for (let i = Math.floor((v.x - r) / 2); i <= Math.floor((v.x + r) / 2); i++)
+      for (const j of [Math.floor((v.z - 1) / 2), Math.floor((v.z + 1) / 2)])
+        if (i >= I0 && i < I1 && j >= J0 && j < J1 && top(i, j) + 0.5 > lo) return false;
+    return !inTheWay.some(
+      b => Math.abs(b.x - v.x) < b.w / 2 + r && Math.abs(b.z - v.z) < b.d / 2 + 1 && b.y + 0.3 > lo && b.y - b.h < hi,
+    );
+  };
+  // A random spot: look around for a free one, otherwise rather none at all
+  const shoot = make => {
+    for (let n = 0; n < 24; n++) {
+      const v = make(n);
+      if (clear(v)) return burst(v);
+    }
+  };
+  const inView = (l, w, y0, y1, z) => () => {
+    const W = Math.min(w, -z * Math.tan((cam.fov * Math.PI) / 360) * asp * 1.7);
+    return cam.position.clone().add(sv.set((R() - l) * W, y0 + R() * (y1 - y0), z));
+  };
+  const burst = (pos, shape, k = 1, anyway) => {
+    for (let n = 0; !anyway && !clear(pos, k); n++) {
+      if (n > 13) return;
+      pos.y += 1;
+    }
+    window.__bursts?.push([pos.x, pos.y, pos.z, k]);
     let w = fw[fwN++ % fw.length];
     if (shape !== undefined) w = fw.filter((_, i) => i % SHAPES.length === shape).sort((a, b) => b.t - a.t)[0];
     w.f.position.copy(pos);
@@ -1360,6 +1399,9 @@ async function boot() {
     w.t = 0;
     w.f.visible = true;
   };
+
+  const upThere = inView(0.4, 34, 7, 14, -40),
+    finale = n => new THREE.Vector3(mix(-7, 9, R()) + (wide ? 1 : 2), mix(5.5, 9, R()) + n * 0.4, -26);
 
   // Seasonal things stand on fixed spots and move with their block
   const toys = !T0.toy
@@ -1405,6 +1447,19 @@ async function boot() {
   if (['localhost', '127.0.0.1'].includes(location.hostname))
     window.__dbg = {
       p: () => p,
+      tryFireworks(n) {
+        window.__bursts = [];
+        for (let i = 0; i < n; i++) shoot(p > 0.97 ? finale : i % 2 ? upThere : inView(0.5, 20, 3, 10, -22));
+        return window.__bursts;
+      },
+      tapTops: () =>
+        things.map(
+          h => (window.__bursts = []) && (burst(new THREE.Vector3(h.x, h.b.max.y + 3, h.z + 1), 2, 0.8), window.__bursts[0]),
+        ),
+      rockets: () =>
+        toys
+          .filter(q => q.kind === 'rocket')
+          .map(q => (window.__bursts = []) && (burst(up(q, 11)), [[q.x, q.y, q.z], window.__bursts[0]])),
       cube,
       toys: () =>
         toys.map(q => {
@@ -1452,8 +1507,7 @@ async function boot() {
       say(++found === eggs.length ? 'You found every egg. Legend.' : `${found} of ${eggs.length} eggs`);
       if (found === eggs.length) {
         peek('starstruck');
-        for (let i = 0; i < 6; i++)
-          setTimeout(() => burst(cam.position.clone().add(sv.set((R() - 0.5) * 16, 2 + R() * 6, -20))), 200 + i * 260);
+        for (let i = 0; i < 6; i++) setTimeout(() => shoot(inView(0.5, 16, 2, 8, -20)), 200 + i * 260);
       }
     } else if (q.kind === 'heart') burst(up(q, 1.4), 1, 0.6);
     else if (q.kind === 'gift') setTimeout(() => burst(up(q, 2.4), 2, 0.45), 160);
@@ -1546,7 +1600,9 @@ async function boot() {
       });
   let yb;
   if (T0.name === 'newyear') {
-    yb = put(yearBlocks(-142.6, GY + 5, 84), scene, true, 80, false, lone);
+    const l = yearBlocks(-142.6, GY + 5, 84);
+    yb = put(l, scene, true, 80, false, lone);
+    inTheWay.push(...l);
   }
   let nextFw = 0,
     lastYear = new Date().getFullYear();
@@ -1569,15 +1625,14 @@ async function boot() {
     if (T0.name !== 'newyear' || sm) return;
     if (T > nextFw && p < 0.97) {
       nextFw = T + 1.6 + R() * 2.2;
-      burst(cam.position.clone().add(sv.set((R() - 0.35) * 34, 7 + R() * 7, -40)));
+      shoot(upThere);
     }
     const y = new Date().getFullYear();
     if (y !== lastYear) {
       lastYear = y;
       yb.set(yearBlocks(-142.6, GY + 5, 84));
       say(`Happy New Year! Welcome to ${y}`);
-      for (let i = 0; i < 16; i++)
-        setTimeout(() => burst(cam.position.clone().add(sv.set((R() - 0.5) * 20, 3 + R() * 7, -22))), i * 330);
+      for (let i = 0; i < 16; i++) setTimeout(() => shoot(inView(0.5, 20, 3, 10, -22)), i * 330);
     }
   }
 
@@ -2037,7 +2092,7 @@ async function boot() {
         partyN = 0;
       }
       if (T > party && partyN < 5) {
-        burst(sv.set(mix(-7, 9, R()) + (wide ? 1 : 2), mix(5.5, 9, R()), -26).clone());
+        shoot(finale);
         partyN++;
         party = T + 0.8;
       }

@@ -267,14 +267,26 @@ export function isle(n) {
   }
   return l;
 }
-export function air() {
-  // floating blocks and long, flat clouds
+export function air(way = []) {
+  // floating blocks and long, flat clouds, none of them inside anything that stands in the way
   const l = [],
+    m = 1.2, // they bob a little
+    free = (...q) =>
+      q.every(
+        a =>
+          !way.some(
+            b =>
+              Math.abs(a.x - b.x) < (a.w + b.w) / 2 + m &&
+              Math.abs(a.z - b.z) < (a.d + b.d) / 2 + m &&
+              a.y + m > b.y - b.h &&
+              a.y - a.h - m < b.y,
+          ),
+      ) && l.push(...q),
     R = (a, b) => hash(a * 17 + 3, b * 29 + 5);
   for (let n = 0; n < 46; n++) {
     const x = -124 + R(n, 1) * 150,
       s = 0.45 + R(n, 4) * 0.9;
-    l.push(
+    free(
       box(x, GY + 6 + R(n, 2) * 11, 70 + R(n, 3) * 30, s, s, s, [PAL.teal, PAL.pink, PAL.gold, PAL.white][n % 4], {
         f: 2,
         e: n % 4 === 2 ? 0.8 : 0,
@@ -285,7 +297,7 @@ export function air() {
     const a = R(n, 6) * 6.28,
       d = 18 + R(n, 7) * 18,
       s = 0.5 + R(n, 9) * 1.1;
-    l.push(
+    free(
       box(Math.cos(a) * d, Math.sin(a) * d, 92 - R(n, 8) * 105, s, s, s, [PAL.teal, PAL.pink, PAL.gold, PAL.white][n % 4], {
         f: 2,
         e: n % 4 === 2 ? 0.8 : 0,
@@ -298,7 +310,7 @@ export function air() {
       w = 9 + R(n, 13) * 14;
     if (Math.abs(x) < w / 2 + 16 && Math.abs(y) < 18) continue;
     const z = 6 + R(n, 14) * 50;
-    l.push(box(x, y, z, w, 1.3, 5, PAL.white, { f: 2 }), box(x + w * 0.16, y + 1.1, z, w * 0.5, 1.1, 3.6, PAL.white, { f: 2 }));
+    free(box(x, y, z, w, 1.3, 5, PAL.white, { f: 2 }), box(x + w * 0.16, y + 1.1, z, w * 0.5, 1.1, 3.6, PAL.white, { f: 2 }));
   }
   return l;
 }

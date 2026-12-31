@@ -38,7 +38,7 @@ export const top = (i, j) => GY + (FLAT.get(i + ',' + j) ?? rise(2 * i + 1, 2 * 
 export const ISLES = [
   [5, -37, 109, 8.5],
   [1, -2, -14, 15],
-  [-22, -55, 88, 6],
+  [-28, -52, 86, 6], // clear of the windmill's sails
   [21, -47, 90, 7],
   [-19, -30, 82, 8],
   [25, -21, 78, 8],
