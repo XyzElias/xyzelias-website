@@ -1,0 +1,175 @@
+// Lights left by visitors. Every browser has at most one, a new click moves it. Only the newest stand in the world, the rest are counted as stars.
+// Stored: position, time and the hash of a random key from the browser, never an address. Counters live in memory only, with a new secret every day.
+import http from 'http';
+import { createHmac, createHash, randomBytes } from 'crypto';
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'fs';
+import { dirname } from 'path';
+import { allowed, near, snap, ISLES } from '../src/world.js';
+const PORT = +process.env.PORT || 8742,
+  FILE = process.env.FILE || './data/lights.json',
+  ORIGINS = (process.env.ORIGINS || '').split(',').filter(Boolean),
+  GAP = +(process.env.GAP ?? 1000),
+  MAX = +(process.env.MAX || 40);
+const LIFE = 14 * 864e5,
+  NEW = 3,
+  MOVES = 200,
+  GLOBAL = 40;
+// If an old light stands on a spot that got reserved later, it moves to the nearest free one
+const keep = (o, l) => {
+  if (!Number.isFinite(l[3])) return o;
+  if (!allowed(l[0], l[1], l[2])) {
+    const p =
+      Number.isInteger(l[0]) && l[0] >= 0 && l[0] <= ISLES.length && Math.abs(l[1]) < 999 && Math.abs(l[2]) < 999
+        ? snap(l[0], l[0] ? ISLES[l[0] - 1][0] + l[1] / 2 : l[1] / 2, l[0] ? ISLES[l[0] - 1][2] + l[2] / 2 : l[2] / 2, c =>
+            o.some(q => near(q, c)),
+          )
+        : null;
+    if (!p) return o;
+    l = [...p, ...l.slice(3)];
+  }
+  o.push(l);
+  return o;
+};
+let db = { v: 2, total: 0, list: [] };
+try {
+  const d = JSON.parse(readFileSync(FILE, 'utf8'));
+  db = {
+    v: 2,
+    total: d.total | 0,
+    list: (d.v === 2 ? d.list : d.list.map(([s, i, j, ...r]) => [s, 4 * i + (s ? 0 : 2), 4 * j + (s ? 0 : 2), ...r])).reduce(
+      keep,
+      [],
+    ),
+  };
+} catch (e) {
+  if (e.code !== 'ENOENT') {
+    console.error('Datei unlesbar, breche ab:', e.message);
+    process.exit(1);
+  }
+}
+mkdirSync(dirname(FILE), { recursive: true });
+const save = d => {
+    try {
+      writeFileSync(FILE + '.tmp', JSON.stringify(d));
+      renameSync(FILE + '.tmp', FILE);
+      db = d;
+      return true;
+    } catch (e) {
+      console.error('Speichern fehlgeschlagen:', e.message);
+      return false;
+    }
+  },
+  streams = new Map(),
+  pub = l => [...l.slice(0, 4), l[4].slice(0, 8)],
+  state = () => JSON.stringify({ total: db.total, list: db.list.map(pub) });
+const push = t => {
+    for (const r of streams.keys())
+      if (r.writableLength > 65536) r.destroy();
+      else r.write(t);
+  },
+  tell = m => push(`event: change\ndata: ${JSON.stringify({ total: db.total, ...m })}\n\n`);
+let key = randomBytes(32),
+  day = 0,
+  who = new Map(),
+  recent = [];
+const visitor = q => {
+  const d = Math.floor(Date.now() / 864e5);
+  if (d !== day) {
+    day = d;
+    key = randomBytes(32);
+    who = new Map();
+  }
+  let ip = String(q.headers['x-real-ip'] || q.socket.remoteAddress || '');
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  else if (ip.includes(':')) {
+    const [a, b] = ip.split('::'),
+      l = a ? a.split(':') : [],
+      r = b ? b.split(':') : [];
+    ip = [...l, ...Array(b === undefined ? 0 : Math.max(0, 8 - l.length - r.length)).fill('0'), ...r]
+      .slice(0, 4)
+      .map(x => parseInt(x, 16) || 0)
+      .join(':');
+  }
+  return createHmac('sha256', key).update(ip).digest('base64url').slice(0, 16);
+};
+const prune = () => {
+  const t = Date.now() - LIFE,
+    old = db.list.filter(l => l[3] < t);
+  if (old.length && save({ ...db, list: db.list.filter(l => l[3] >= t) })) tell({ del: old.map(l => l[4].slice(0, 8)) });
+};
+setInterval(prune, 36e5);
+setInterval(() => push(': \n\n'), 25e3);
+prune();
+http
+  .createServer((q, r) => {
+    const o = q.headers.origin,
+      okO = !o || ORIGINS.includes(o),
+      cors = o && okO ? { 'access-control-allow-origin': o, vary: 'origin' } : {},
+      end = (c, b) => {
+        r.writeHead(c, { 'content-type': 'application/json', 'cache-control': 'no-store', ...cors });
+        r.end(b || '');
+      },
+      u = q.url.split('?')[0];
+    if (q.method === 'OPTIONS' && okO) {
+      r.writeHead(204, { ...cors, 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' });
+      return r.end();
+    }
+    if (q.method === 'GET' && u === '/api/lights') return end(200, state());
+    if (q.method === 'GET' && u === '/api/stream') {
+      const v = visitor(q);
+      if (streams.size >= 300 || [...streams.values()].filter(x => x === v).length >= 6) return end(503);
+      r.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no', ...cors });
+      r.write(`retry: 8000\nevent: all\ndata: ${state()}\n\n`);
+      streams.set(r, v);
+      return r.on('close', () => streams.delete(r));
+    }
+    if (q.method !== 'POST' || u !== '/api/lights') return end(404);
+    if (!o || !okO || !/^application\/json/.test(q.headers['content-type'] || '')) return end(403);
+    let b = '';
+    q.on('data', d => {
+      b += d;
+      if (b.length > 160) {
+        end(413);
+        q.destroy();
+      }
+    });
+    q.on('end', () => {
+      if (r.writableEnded) return;
+      let a;
+      try {
+        a = JSON.parse(b);
+      } catch {
+        return end(400);
+      }
+      const at = a?.at,
+        k = a?.key;
+      if (
+        !Array.isArray(at) ||
+        at.length !== 3 ||
+        !at.every(Number.isInteger) ||
+        typeof k !== 'string' ||
+        !/^[\w-]{20,40}$/.test(k)
+      )
+        return end(400);
+      const t = Date.now(),
+        v = visitor(q),
+        w = who.get(v) || { n: 0, m: 0, t: 0 },
+        h = createHash('sha256').update(k).digest('base64url').slice(0, 22),
+        old = db.list.find(l => l[4] === h);
+      recent = recent.filter(x => x > t - 6e4);
+      if (t - w.t < GAP || recent.length >= GLOBAL || (old ? w.m >= MOVES : w.n >= NEW)) return end(429);
+      if (!allowed(...at)) return end(422);
+      if (db.list.some(l => l !== old && near(l, at))) return end(409);
+      const l = [...at, t, h],
+        next = [...db.list.filter(x => x !== old), l],
+        gone = next.length > MAX ? [next.shift()] : [];
+      if (!save({ v: 2, total: db.total + (old ? 0 : 1), list: next })) return end(503);
+      old ? w.m++ : w.n++;
+      w.t = t;
+      who.set(v, w);
+      recent.push(t);
+      tell({ del: gone.map(l => l[4].slice(0, 8)), add: pub(l) });
+      end(201, JSON.stringify({ at: pub(l) }));
+    });
+  })
+  .listen(PORT, '127.0.0.1', () => console.log('lights on', PORT));

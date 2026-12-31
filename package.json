@@ -1,0 +1,21 @@
+{
+  "name": "xyzelias-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node test/api.test.mjs",
+    "format": "prettier --write src server/lights.js test build.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/big-shoulders-display": "^6.0.2",
+    "@fontsource-variable/hanken-grotesk": "^6.0.2",
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  },
+  "description": "A block world you scroll through",
+  "license": "MIT"
+}
