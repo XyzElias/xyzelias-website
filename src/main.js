@@ -478,7 +478,7 @@ async function boot() {
     let shade;
     if (BAKE) shade = bake(renderer, { n, el, t, geo, f, box, KEY, A: uA.value });
     else {
-      shade = await loader.loadAsync(`/shadow-${n}.webp`);
+      shade = await loader.loadAsync(`/shadow-${n}.webp?v=${SHADE}`);
       shade.minFilter = THREE.LinearMipmapLinearFilter;
       shade.anisotropy = 8;
     }

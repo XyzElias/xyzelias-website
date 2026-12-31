@@ -16,7 +16,16 @@ await build({
   outdir: OUT,
   external: ['*.woff2'],
   legalComments: 'none',
-  define: { BAKE: process.env.BAKE ? 'true' : 'false' },
+  define: {
+    BAKE: process.env.BAKE ? 'true' : 'false',
+    // changes with the shadows, so no browser keeps an old one next to a new scene
+    SHADE: JSON.stringify(
+      ['wave', 'laptop', 'cool', 'goober']
+        .reduce((h, n) => h.update(readFileSync(`public/shadow-${n}.webp`)), createHash('md5'))
+        .digest('hex')
+        .slice(0, 8),
+    ),
+  },
 });
 let h = readFileSync('src/index.html', 'utf8').replaceAll('%ORIGIN%', process.env.ORIGIN || '');
 for (const f of ['main.js', 'style.css'])
