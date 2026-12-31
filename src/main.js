@@ -420,15 +420,18 @@ async function boot() {
   }
   // One upright sheet, optionally a strip of it that reaches a little beyond the drawing
   function sheet(f, w, [u0, u1, v0, v1] = [0, 1, 0, 1]) {
-    const g = new THREE.PlaneGeometry(1, 1, 1, 40), // rows, because laid on the ground the heights are no longer even
+    const g = new THREE.PlaneGeometry(1, 1, 40, 40), // rows, because laid on the ground the heights are no longer even
       P = g.attributes.position,
-      T = g.attributes.uv;
+      T = g.attributes.uv,
+      drop = new Float32Array(P.count); // how much higher a paw is drawn because it stands further back
     for (let i = 0; i < P.count; i++) {
       const u = mix(u0, u1, T.getX(i)),
         v = mix(v0, v1, T.getY(i));
       T.setXY(i, u, v);
       P.setXYZ(i, (u - 0.5) * w, v * f.h, 0);
+      drop[i] = foot(f, clamp(u)) * f.h * (1 - ss(0.05, 0.34, v));
     }
+    g.setAttribute('drop', new THREE.BufferAttribute(drop, 1));
     g.computeBoundingSphere();
     return g;
   }
@@ -451,8 +454,11 @@ async function boot() {
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
-        uniforms: { m: { value: t }, a: { value: 1 }, uNight: U.uNight, uB: SHARP },
-        vertexShader: SH.plainVS,
+        uniforms: { m: { value: t }, a: { value: 1 }, uL: { value: 0 }, uNight: U.uNight, uB: SHARP },
+        // The lower the camera, the closer both paws come to one line. At ground level they share it.
+        vertexShader: f.flat
+          ? 'attribute float drop;uniform float uL;varying vec2 vU;void main(){vU=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position-vec3(0.,drop*uL,0.),1.);}'
+          : SH.plainVS,
         fragmentShader:
           'varying vec2 vU;uniform sampler2D m;uniform float a,uNight,uB;void main(){vec4 c=texture2D(m,vU,uB);if(c.a<.01)discard;c.rgb*=mix(vec3(1.,.965,.955),vec3(.80,.81,.95),uNight);gl_FragColor=c*a;}',
       }),
@@ -535,8 +541,9 @@ gl_FragColor=vec4(mix(vec3(1.),${TONE}*DEEP,a*s),1.);}`,
     sprites[n] = { n, f, el, w, hop: 0, visible: false, body, cast, seam, fade: 1, px: [0, 0, 1] };
   });
   function ground(s) {
-    const { f, cast, seam } = s,
+    const { f, body, cast, seam } = s,
       H = cam.position.y - f.y;
+    body.material.uniforms.uL.value = 1 - clamp(H / f.at[1]);
     cast.visible = s.visible && H > 0.02 && cam.position.z > f.z + 1;
     seam.visible = cast.visible && (!f.flat || !!f.seat);
     cast.material.uniforms.a.value = s.fade;
@@ -1721,14 +1728,17 @@ gl_FragColor=vec4(mix(vec3(1.),${TONE}*DEEP,a*s),1.);}`,
       }
       if (!on || s.q === q) continue;
       s.q = q;
-      s.el.style.opacity = 1 - ss(0.35, 0.95, Math.abs(q));
+      // on a phone the cube rises behind this text, so it waits until that is out of the way
+      s.el.style.opacity = 1 - (s.k === 'y' && !wide && q < 0 ? ss(0.05, 0.5, -q) : ss(0.35, 0.95, Math.abs(q)));
       s.el.style.transform =
         still.matches || !q
           ? 'none'
           : s.k === 'x' || s.k === 'start'
             ? `translate3d(${-q * 46}vw,0,0)`
             : s.k === 'y'
-              ? `translate3d(0,${q * 50}svh,0)`
+              ? wide || q > 0
+                ? `translate3d(0,${q * 50}svh,0)`
+                : `translate3d(0,${q * 14}px,0)` // on a phone the text starts right below the buttons
               : s.k === 'z'
                 ? `scale(${Math.exp(q * 1.3)})`
                 : `translate3d(0,${-q * 40}px,0)`;

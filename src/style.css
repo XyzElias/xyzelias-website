@@ -775,6 +775,9 @@ h1 {
   transform-origin: 0 0;
 }
 @media (max-aspect-ratio: 1/1) {
+  .live #z {
+    transform-origin: 0 14%;
+  }
   .live .panel {
     width: auto;
     right: var(--pad);
