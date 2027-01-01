@@ -352,14 +352,18 @@ async function boot() {
     cube = makeCube(cubeG, (l, m) => put(l, m, true, undefined, false, lone), {
       gold: store.get('xyz-gold') === '1',
       onSolved(sec, turns) {
-        const best = +store.get('xyz-best') || 0,
+        const best = +store.get('xyz-record') || 0,
           m = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
         store.set('xyz-gold', '1');
-        if (!best || sec < best) store.set('xyz-best', String(Math.round(sec)));
+        if (!best || sec < best) store.set('xyz-record', String(Math.round(sec)));
         solvedText = `Solved in ${m(sec)} with ${turns} ${turns === 1 ? 'turn' : 'turns'}${best && sec < best ? ', your new best' : ''}. The gold cube is yours`;
         if (still.matches) onShow('end');
       },
       onShow: e => onShow(e),
+      screen: w => {
+        const q = w.clone().project(cam);
+        return new THREE.Vector2(((q.x + 1) / 2) * innerWidth, ((1 - q.y) / 2) * stage.clientHeight);
+      },
     });
   cubeG.userData.cast = true;
   cubeG.userData.reach = 4.4;
@@ -1338,15 +1342,21 @@ gl_FragColor=vec4(mix(vec3(1.),${TONE}*DEEP,a*s),1.);}`,
       all();
     } else peek(FACES[f.n]);
   };
-  let eat = false,
-    grab = null;
+  // What the pointer is up to: far once it was a drag, done once the press has had its effect
+  let press = null,
+    grab = null,
+    cubeT = -9;
   const cubeHit = e => {
-    if (!cubeOn() || cube.clock >= 0) return false;
-    const v = ndc(e);
-    if (onFig(v)) return false;
-    const r = aim(v);
-    return cube.over(r) || cube.around(r);
-  };
+      if (!cubeOn() || cube.clock >= 0) return null;
+      const v = ndc(e),
+        r = aim(v),
+        over = cube.over(r),
+        fig = !!onFig(v);
+      // the character stands in front: a tap is for them, a drag turns the cube behind
+      return over || (!fig && cube.around(r)) ? { r, side: over && !fig } : null;
+    },
+    // Around the cube nobody means the ground
+    playing = v => cubeG.visible && (cube.clock >= 0 || grab !== null || now() - cubeT < 0.8 || cube.around(aim(v), 6.5));
   stage.addEventListener(
     'touchstart',
     e => {
@@ -1355,28 +1365,35 @@ gl_FragColor=vec4(mix(vec3(1.),${TONE}*DEEP,a*s),1.);}`,
     { passive: false },
   );
   stage.addEventListener('pointerdown', e => {
-    eat = false;
-    if (e.button || !cubeHit(e)) return;
+    if (grab !== null) return;
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, r: e.pointerType === 'mouse' ? 5 : 10 };
+    const h = !e.button && cubeHit(e);
+    if (!h || !cube.down(h.r, e.clientX, e.clientY, !h.side)) return;
     grab = e.pointerId;
     stage.setPointerCapture(grab);
-    cube.down(aim(ndc(e)), e.clientX, e.clientY);
-    eat = true;
+    press.done = h.side;
   });
   stage.addEventListener('pointermove', e => {
-    if (e.pointerId === grab) cube.move(aim(ndc(e)), e.clientX, e.clientY);
+    if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > press.r) press.far = true;
+    if (e.pointerId === grab) cube.move(e.clientX, e.clientY);
   });
-  for (const n of ['pointerup', 'pointercancel'])
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture'])
     stage.addEventListener(n, e => {
-      if (e.pointerId === grab) {
-        grab = null;
-        cube.up();
+      if (e.pointerId !== grab) return;
+      grab = null;
+      cube.up(n !== 'pointerup');
+      if (press.far) cubeT = now();
+      else if (!press.done && n === 'pointerup') {
+        press.done = true; // touch gets no click here
+        tap(e);
       }
     });
   stage.addEventListener('click', e => {
-    if (eat) {
-      eat = false;
-      return;
-    }
+    const q = press;
+    press = null;
+    if (!q?.far && !q?.done) tap(e);
+  });
+  function tap(e) {
     const v = ndc(e),
       f = onFig(v);
     if (f) return poke(f);
@@ -1384,6 +1401,7 @@ gl_FragColor=vec4(mix(vec3(1.),${TONE}*DEEP,a*s),1.);}`,
     if (ty) return play(ty);
     const l = lampAt(...v);
     if (l && l.at[4] !== ME) return say(...who(l));
+    if (playing(v)) return;
     const h = pick(...v);
     if (h?.thing) {
       ripple(h.x, h.y, h.z, h.s);
@@ -1401,13 +1419,13 @@ gl_FragColor=vec4(mix(vec3(1.),${TONE}*DEEP,a*s),1.);}`,
           Math.hypot(((V.x + 1) / 2) * innerWidth - e.clientX, ((1 - V.y) / 2) * stage.clientHeight - e.clientY),
         );
       }
-    } else if (U.uNight.value > 0.3 && !(cubeG.visible && cube.around(aim(v)))) {
+    } else if (U.uNight.value > 0.3) {
       // under the pointer, just nearer or further away if something stands there
       const d = dir(...v).clone(),
         at = [26, 22, 30, 18, 34, 14, 38, 11].map(q => cam.position.clone().addScaledVector(d, q));
       burst(at.find(q => clear(q)) || at[0]);
     }
-  });
+  }
 
   // Fireworks
   const fw = SHAPES.concat(SHAPES).map(s => {
@@ -1532,6 +1550,21 @@ gl_FragColor=vec4(mix(vec3(1.),${TONE}*DEEP,a*s),1.);}`,
           .filter(q => q.kind === 'rocket')
           .map(q => (window.__bursts = []) && (burst(up(q, 11)), [[q.x, q.y, q.z], window.__bursts[0]])),
       cube,
+      aim: (x, y) => aim([(x / innerWidth) * 2 - 1, 1 - (y / stage.clientHeight) * 2]).clone(),
+      px(o) {
+        const v = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld).project(cam);
+        return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * stage.clientHeight, v.z];
+      },
+      cubeXY() {
+        const at = d => {
+          const v = cubeG.position.clone();
+          v.x += d;
+          v.project(cam);
+          return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * stage.clientHeight];
+        };
+        const [x, y] = at(0);
+        return { x, y, u: at(1)[0] - x };
+      },
       toys: () =>
         toys.map(q => {
           const v = new THREE.Vector3(q.x, q.y + q.k.h * 0.5 + (q.k.float ? 0.5 : 0), q.z).project(cam);
@@ -2179,10 +2212,11 @@ gl_FragColor=vec4(mix(vec3(1.),${TONE}*DEEP,a*s),1.);}`,
         mouse.dirty = false;
         const v = [mouse.x, mouse.y],
           f = onFig(v),
-          cu = !f && (cube.busy || (cubeOn() && cube.over(aim(v)))),
+          cu = cube.busy || (!f && cubeOn() && cube.over(aim(v))),
           ty = !f && !cu && toyAt(v),
           l = !f && !cu && !ty && lampAt(...v),
-          h = !f && !cu && !ty && pick(...v);
+          h = !f && !cu && !ty && !playing(v) && pick(...v);
+        cube.hover = cu;
         stage.style.cursor = cu ? (cube.busy ? 'grabbing' : 'grab') : f || ty || l || h ? 'pointer' : '';
         hov = h && !sm ? 1 : 0;
         if (h) {

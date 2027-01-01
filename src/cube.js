@@ -23,7 +23,7 @@ const smooth = t => {
   const x = Math.min(1, Math.max(0, t));
   return x * x * (3 - 2 * x);
 };
-export function makeCube(group, put, { gold, onSolved, onShow }) {
+export function makeCube(group, put, { gold, onSolved, onShow, screen }) {
   const all = [];
   for (let x = -1; x < 2; x++)
     for (let y = -1; y < 2; y++)
@@ -69,12 +69,6 @@ export function makeCube(group, put, { gold, onSolved, onShow }) {
           c.q.premultiply(q1).normalize();
         }
     };
-  for (let n = 0, last = -1; n < 22; n++) {
-    let k = Math.floor(Math.random() * 3);
-    if (k === last) k = (k + 1) % 3;
-    last = k;
-    commit(k, Math.random() < 0.5 ? -1 : 1, Math.random() < 0.5 ? 1 : -1);
-  }
   const solved = () => {
     const f = {};
     for (const c of all)
@@ -85,6 +79,17 @@ export function makeCube(group, put, { gold, onSolved, onShow }) {
       }
     return true;
   };
+  const scramble = () => {
+    do
+      for (let n = 0, last = -1; n < 22; n++) {
+        let k = Math.floor(Math.random() * 3);
+        if (k === last) k = (k + 1) % 3;
+        last = k;
+        commit(k, Math.random() < 0.5 ? -1 : 1, Math.random() < 0.5 ? 1 : -1);
+      }
+    while (solved());
+  };
+  scramble();
   const GOLD = [1, 0.72, 0.26],
     frame = t => {
       for (const c of all) {
@@ -103,6 +108,14 @@ export function makeCube(group, put, { gold, onSolved, onShow }) {
     qa = new THREE.Quaternion(),
     qb = new THREE.Quaternion(),
     v2 = V();
+  // Solved once is solved once: afterwards it is mixed again, with a fresh clock
+  function again() {
+    if (!done) return;
+    done = false;
+    since = turns = 0;
+    scramble();
+    dirty = true;
+  }
   // 0 to 1.1 it spins up, then the pieces fly out into the word, hold, and return at 6.2
   function perform(dt, api) {
     const t0 = show;
@@ -113,6 +126,7 @@ export function makeCube(group, put, { gold, onSolved, onShow }) {
       [sx, sy, cell] = api.stage;
     if (at(1.1)) onShow('burst');
     if (at(2.4)) onShow('spell');
+    if (at(5)) again(); // nobody sees it while the pieces spell the word, so it comes back ready for another go
     q1.setFromAxisAngle(axis(1), Math.min(T, 1.1) ** 3 * 7);
     qa.copy(from).premultiply(q1);
     group.quaternion.copy(qa).slerp(qb.identity(), smooth(out / 0.7));
@@ -147,6 +161,7 @@ export function makeCube(group, put, { gold, onSolved, onShow }) {
   }
   function finish() {
     show = -1;
+    again();
     frame(1);
     gold = true;
     group.quaternion.copy(from);
@@ -158,6 +173,12 @@ export function makeCube(group, put, { gold, onSolved, onShow }) {
     mode = null,
     dirty = true,
     calm = 0,
+    mixAt = 0,
+    reduced = false,
+    unit = 20, // pixels one unit of the cube covers on the screen
+    vx = 0,
+    vy = 0,
+    at = 0,
     sx = 0,
     sy = 0;
   const inv = new THREE.Matrix4(),
@@ -175,7 +196,32 @@ export function makeCube(group, put, { gold, onSolved, onShow }) {
     for (let a = 1; a < 3; a++) if (Math.abs(p.getComponent(a)) > Math.abs(p.getComponent(k))) k = a;
     return { p, k, s: Math.sign(p.getComponent(k)) };
   };
+  const spin = (x, y) => {
+    q1.setFromEuler(new THREE.Euler(y, x, 0));
+    group.quaternion.premultiply(q1).normalize();
+  };
+  // A layer has arrived: count it, and see if that was the last one
+  function land(still) {
+    const { a, layer, n } = anim;
+    anim = null;
+    dirty = true;
+    if (!(n % 4)) return;
+    commit(a, layer, n);
+    since ||= performance.now();
+    turns++;
+    if (!solved()) return;
+    done = true;
+    onSolved((performance.now() - since) / 1000, turns);
+    if (still) {
+      frame(1);
+      mixAt = performance.now() + 4000;
+    } else {
+      from = group.quaternion.clone();
+      show = 0;
+    }
+  }
   return {
+    hover: false,
     group,
     stage: [0, 0, 1],
     get show() {
@@ -197,92 +243,119 @@ export function makeCube(group, put, { gold, onSolved, onShow }) {
       anim = { a: 1, layer: 1, w: 0, n: 1 };
     },
     over: ray => show < 0 && !!hit(ray),
-    around: ray => ray.distanceToPoint(group.getWorldPosition(v1)) < 4.6,
-    down(ray, x, y) {
-      if (show >= 0) return false;
-      if (anim) return true;
-      const h = hit(ray);
+    around: (ray, r = 4.6) => ray.distanceToPoint(group.getWorldPosition(v1)) < r,
+    // whole: turn the whole cube, whatever is under the pointer
+    down(ray, x, y, whole) {
+      // a layer still on its way lands at once, so quick hands never grab into nothing
+      if (anim) land(reduced);
+      if (show >= 0 || done) return false;
+      const h = whole ? null : hit(ray);
       sx = x;
       sy = y;
+      vx = vy = 0;
+      at = performance.now();
       calm = 1;
+      group.getWorldPosition(v1);
+      const o = screen(v1);
+      v1.x += 1;
+      unit = Math.max(4, o.distanceTo(screen(v1)));
       if (h) {
-        const c = h.p.toArray().map(v => Math.max(-1, Math.min(1, Math.round(v / G))));
+        // Both ways this side can move, as directions on the screen
+        const ways = AX.flatMap((_, t) => {
+          if (t === h.k) return [];
+          // the point you hold moves on a circle, so this is the way it really goes, in pixels per radian
+          const a = 3 - h.k - t,
+            to = d => screen(group.localToWorld(h.p.clone().applyAxisAngle(axis(a), d))),
+            dir = to(0.12).sub(to(-0.12)).divideScalar(0.24);
+          return [
+            {
+              a,
+              layer: Math.max(-1, Math.min(1, Math.round(h.p.getComponent(a) / G))),
+              len: dir.length(),
+              dir: dir.normalize(),
+            },
+          ];
+        });
         mode = 'turn';
-        turn = { ...h, c, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(axis(h.k), h.p) };
+        turn = { ways, w: 0, v: 0 };
       } else mode = 'orbit';
       return true;
     },
-    move(ray, x, y) {
+    move(x, y) {
+      const t = performance.now(),
+        dt = Math.max(4, t - at) / 1000;
       if (mode === 'orbit') {
-        q1.setFromEuler(new THREE.Euler((y - sy) * 0.009, (x - sx) * 0.009, 0));
-        group.quaternion.premultiply(q1).normalize();
+        // the side you hold follows the finger
+        const k = 0.85 / (unit * 2.6),
+          dx = (x - sx) * k,
+          dy = (y - sy) * k,
+          e = Math.min(1, dt * 25);
+        spin(dx, dy);
+        vx += (dx / dt - vx) * e;
+        vy += (dy / dt - vy) * e;
         sx = x;
         sy = y;
+        at = t;
         return;
       }
       if (mode !== 'turn') return;
-      const p = local(ray).intersectPlane(turn.plane, V());
-      if (!p) return;
-      const d = p.sub(turn.p);
-      if (turn.a === undefined) {
-        let t = -1;
-        for (let a = 0; a < 3; a++)
-          if (a !== turn.k && (t < 0 || Math.abs(d.getComponent(a)) > Math.abs(d.getComponent(t)))) t = a;
-        if (Math.abs(d.getComponent(t)) < 0.28) return;
-        const a = 3 - turn.k - t;
-        turn.t = t;
-        turn.a = a;
-        turn.layer = turn.c[a];
-        turn.sg = axis(a).cross(axis(turn.k)).getComponent(t) * turn.s;
+      const dx = x - sx,
+        dy = y - sy,
+        along = q => dx * q.dir.x + dy * q.dir.y;
+      if (!turn.way) {
+        if (Math.hypot(dx, dy) < 7) return;
+        const [p, q] = turn.ways;
+        turn.way = Math.abs(along(p)) > Math.abs(along(q)) ? p : q;
+        turn.from = along(turn.way); // starts from here, without a jump
       }
-      turn.w = THREE.MathUtils.clamp((d.getComponent(turn.t) * turn.sg) / 2.1, -3.3, 3.3);
+      const q = turn.way,
+        w = THREE.MathUtils.clamp((along(q) - turn.from) / Math.max(q.len, unit * 1.5), -3.3, 3.3);
+      turn.v += ((w - turn.w) / dt - turn.v) * Math.min(1, dt * 25);
+      turn.w = w;
+      at = t;
       dirty = true;
     },
-    up() {
-      if (mode === 'turn' && turn.a !== undefined) {
-        const w = turn.w || 0,
-          n = Math.abs(w) < 0.3 ? 0 : Math.sign(w) * Math.max(1, Math.round(Math.abs(w) / (Math.PI / 2)));
-        anim = { a: turn.a, layer: turn.layer, w, n };
+    up(cancel) {
+      const idle = performance.now() - at > 90;
+      if (mode === 'turn' && turn.way) {
+        const { a, layer } = turn.way,
+          { w } = turn,
+          // a flick carries on, a slow drag snaps to the nearest side
+          to = w + (idle ? 0 : THREE.MathUtils.clamp(turn.v * 0.13, -1.2, 1.2));
+        let n = Math.round(to / (Math.PI / 2));
+        if (!n && Math.abs(w) > 0.45 && w * to > 0) n = Math.sign(w);
+        anim = { a, layer, w, n: cancel ? 0 : n };
       }
+      if (idle || cancel) vx = vy = 0;
       mode = null;
       turn = null;
     },
     rest() {
       if (show >= 0) finish();
-      calm = 0;
+      again();
+      calm = vx = vy = 0;
     },
     tick(dt, ca, still) {
+      reduced = still;
       if (show >= 0 && still) finish();
       if (show >= 0) return perform(dt, this);
-      if (!calm && !still) {
-        q1.setFromAxisAngle(axis(1), dt * 0.28);
-        group.quaternion.premultiply(q1).normalize();
+      if (done && performance.now() > mixAt) again();
+      if (!calm && !still && !this.hover) spin(dt * 0.28, 0);
+      if (!mode && Math.abs(vx) + Math.abs(vy) > 0.02) {
+        if (still) vx = vy = 0;
+        spin(vx * dt, vy * dt);
+        vx *= Math.exp(-dt * 4.5);
+        vy *= Math.exp(-dt * 4.5);
       }
       let w = 0,
         a = -1,
         layer = 9;
-      if (mode === 'turn' && turn.a !== undefined) (({ a, layer } = turn), (w = turn.w || 0));
+      if (turn?.way) (({ a, layer } = turn.way), ({ w } = turn));
       if (anim) {
         const g = (anim.n * Math.PI) / 2;
-        anim.w += (g - anim.w) * (1 - Math.exp(-dt * 16));
-        if (still || Math.abs(g - anim.w) < 0.03) {
-          if (anim.n) {
-            commit(anim.a, anim.layer, anim.n);
-            since ||= performance.now();
-            turns++;
-            if (solved() && !done) {
-              done = true;
-              onSolved((performance.now() - since) / 1000, turns);
-              if (still) frame(1);
-              else {
-                from = group.quaternion.clone();
-                show = 0;
-              }
-              since = turns = 0;
-            } else if (!solved()) done = false;
-          }
-          anim = null;
-        } else ({ a, layer, w } = anim);
+        anim.w += (g - anim.w) * (1 - Math.exp(-dt * 18));
+        if (still || Math.abs(g - anim.w) < 0.02) land(still);
+        else ({ a, layer, w } = anim);
         dirty = true;
       }
       if (ca !== this.ca) {
